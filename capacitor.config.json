@@ -1,0 +1,7 @@
+{
+  "appId": "com.turtleisland.rts",
+  "appName": "Turtle Island",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#0b0d10" },
+  "ios": { "backgroundColor": "#0b0d10", "contentInset": "never" }
+}

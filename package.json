@@ -1,0 +1,32 @@
+{
+  "name": "turtle-island-rts",
+  "version": "1.0.0",
+  "description": "Isometric RTS: First Nations vs colonial conquerors. Runs on web and mobile (Phaser 3 + Capacitor).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p .",
+    "cap:sync": "npm run build && npx cap sync",
+    "android": "npm run cap:sync && npx cap open android",
+    "ios": "npm run cap:sync && npx cap open ios"
+  },
+  "type": "module",
+  "dependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
+    "@capacitor/ios": "^9.1.0",
+    "phaser": "^3.90.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.0",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "private": true,
+  "overrides": {
+    "tar": "^8.1.3"
+  }
+}
