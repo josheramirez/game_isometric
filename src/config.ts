@@ -5,6 +5,8 @@ export const TILE_H = 32;
 export const MAP_SIZE = 56;
 export const MAX_POP = 100;
 export const CARRY_CAP = 10;
+/** DEV ONLY: multiplier on all damage dealt by the conqueror faction (units and buildings). 0.3 = 70% less. Set to 1 to restore. */
+export const DEV_CONQUEROR_DAMAGE = 0.3;
 
 export type Team = 0 | 1; // 0 = human player, 1 = AI
 export type Faction = 'native' | 'conqueror';

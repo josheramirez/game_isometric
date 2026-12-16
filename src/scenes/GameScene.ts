@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import {
   BuildingKind, CARRY_CAP, Cost, DIFFICULTY, Difficulty, Faction, FACTIONS, FactionDef, MAP_SIZE, MAX_POP,
   ResType, START_RES, Team, TILE_W, UnitDef, UnitKind, BuildingDef,
+  DEV_CONQUEROR_DAMAGE,
 } from '../config';
 import * as THREE from 'three';
 import { World3D } from '../world3d';
@@ -605,6 +606,7 @@ export class GameScene extends Phaser.Scene {
 
   applyDamage(t: Ent, dmg: number, src: Ent | null) {
     if (t.dead) return;
+    if (src?.faction === 'conqueror') dmg *= DEV_CONQUEROR_DAMAGE;
     t.hp -= dmg;
     if (t.team === 0 && this.attackWarnT <= 0 && src && src.team !== 0) {
       this.attackWarnT = 15;

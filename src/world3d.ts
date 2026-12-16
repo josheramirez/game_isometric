@@ -6,6 +6,7 @@ import { BuildingKind, Faction, FACTIONS, MAP_SIZE, UnitKind } from './config';
 import { DIRT, FORD, GRASS, MapData, SAND, WATER } from './map';
 import { Building, Resource, Unit } from './entities';
 import * as M from './models';
+import { makeUnitModel, UnitAnim } from './gltfModels';
 import type { GameScene } from './scenes/GameScene';
 
 /** Camera elevation 30° + azimuth 45° gives the classic 2:1 isometric look. */
@@ -18,19 +19,63 @@ const SUN_DIR = new THREE.Vector3(-0.9, 1.7, 0.35).normalize();
 interface Fx { t: number; dur: number; step(k: number, dt: number): void; end(): void }
 type Pickable = Unit | Building | Resource;
 
-const TILE_COLORS: Record<number, number[]> = {
-  [GRASS]: [0x5b8f3b, 0x61963f, 0x578a39, 0x5e933e],
-  [DIRT]: [0x8b7350, 0x87704c, 0x8f7653, 0x846d49],
-  [SAND]: [0xc9b47c, 0xc4af77, 0xcdb880, 0xc6b17a],
-  [FORD]: [0x9a9070, 0x948a6a, 0x9c9272, 0x968c6c],
-  [WATER]: [0x3d6070, 0x3a5c6c, 0x3f6272, 0x3b5e6e],
-};
 const TILE_H: Record<number, number> = { [GRASS]: 0, [DIRT]: 0, [SAND]: -0.06, [FORD]: -0.3, [WATER]: -0.6 };
 
 function hash2(x: number, y: number) {
   const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
   return s - Math.floor(s);
 }
+
+/** Smooth value noise over tile coordinates, used for lush grass patches. */
+function vnoise(x: number, y: number) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  let fx = x - x0, fy = y - y0;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = hash2(x0, y0), b = hash2(x0 + 1, y0), c = hash2(x0, y0 + 1), d = hash2(x0 + 1, y0 + 1);
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+}
+
+/**
+ * Low-poly ground: flat colors per terrain type with a small per-triangle tint (like the models).
+ * A per-tile weight map (R lush grass, G dirt, B sand, A forest floor) is filtered bilinearly and
+ * thresholded against world-space noise, so borders are ragged instead of following the tile grid.
+ * Dirt gets a dark rim where it meets grass.
+ */
+const TERRAIN_FRAG = `
+uniform sampler2D uSplat;
+uniform float uMapSize;
+varying vec2 vFogXZ;
+varying float vWorldY;
+float th(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float tn(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(th(i), th(i + vec2(1, 0)), f.x), mix(th(i + vec2(0, 1)), th(i + vec2(1, 1)), f.x), f.y);
+}
+vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
+vec3 groundColor(vec2 wp) {
+  float n = tn(wp * 0.8) * 0.6 + tn(wp * 2.3 + 17.0) * 0.4;
+  float nd = n - 0.5;
+  vec4 sp = texture2D(uSplat, wp / uMapSize);
+  float wLush = step(0.5, sp.r + nd * 0.8);
+  float wDirt = smoothstep(0.48, 0.52, sp.g + nd * 0.55);
+  float wSand = smoothstep(0.47, 0.53, sp.b + nd * 0.5);
+  float wForest = step(0.5, sp.a + nd * 0.6);
+  // one tint per terrain triangle, matching the mesh's alternating diagonals
+  vec2 cell = floor(wp), f = fract(wp);
+  float side = mod(cell.x + cell.y, 2.0) > 0.5 ? step(f.y, f.x) : step(1.0, f.x + f.y);
+  float facet = 0.93 + 0.14 * th(cell * vec2(3.0, 7.0) + side * 0.5);
+  vec3 col = lin(vec3(0.357, 0.561, 0.231));                 // grass
+  col = mix(col, lin(vec3(0.49, 0.70, 0.27)), wLush);
+  col = mix(col, col * vec3(0.72, 0.78, 0.68), wForest);
+  float rim = 1.0 - abs(wDirt * 2.0 - 1.0);
+  col = mix(col, lin(vec3(0.60, 0.44, 0.27)), wDirt);        // dirt
+  col *= 1.0 - 0.4 * rim;
+  col = mix(col, lin(vec3(0.79, 0.71, 0.49)), wSand);        // sand
+  col *= facet;
+  col *= mix(0.5, 1.0, smoothstep(-0.65, -0.05, vWorldY));   // darker river bed
+  return col;
+}
+`;
 
 let instance: World3D | null = null;
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -48,6 +93,9 @@ export class World3D {
   iconMat: THREE.MeshLambertMaterial;
   ghostMat: THREE.MeshLambertMaterial;
   waterMat: THREE.MeshLambertMaterial;
+  terrainMat: THREE.MeshLambertMaterial;
+  splatData = new Uint8Array(4);
+  splatTex = new THREE.DataTexture(this.splatData, 1, 1, THREE.RGBAFormat);
   fogTex: THREE.DataTexture;
   fogData: Uint8Array;
   fogUniforms: { uFogMap: { value: THREE.Texture }; uFogSize: { value: number } };
@@ -104,6 +152,7 @@ export class World3D {
     this.iconMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.ghostMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.6, emissive: 0x00ff00, emissiveIntensity: 0.3 });
     this.waterMat = this.withFog(new THREE.MeshLambertMaterial({ color: 0x2c74b5, transparent: true, opacity: 0.82 }));
+    this.terrainMat = this.makeTerrainMat();
     const rm = (c: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthWrite: false });
     this.ringMats = { own: rm(0x8ef07a), enemy: rm(0xff5a4a), res: rm(0xf2e6a0) };
     this.setActive(false);
@@ -127,6 +176,39 @@ export class World3D {
     };
     mat.customProgramCacheKey = () => 'fog';
     return mat;
+  }
+
+  makeTerrainMat() {
+    const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+    const fog = this.withFog(new THREE.MeshLambertMaterial());
+    mat.onBeforeCompile = (sh, r) => {
+      fog.onBeforeCompile(sh, r);
+      Object.assign(sh.uniforms, {
+        uSplat: { value: this.splatTex }, uMapSize: { value: this.S },
+      });
+      mat.userData.shader = sh;
+      sh.vertexShader = 'varying float vWorldY;\n' + sh.vertexShader.replace('vFogXZ = fogWP.xz;', 'vFogXZ = fogWP.xz; vWorldY = fogWP.y;');
+      sh.fragmentShader = sh.fragmentShader.replace('varying vec2 vFogXZ;\n', '')
+        .replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= groundColor(vFogXZ);')
+        .replace('void main() {', TERRAIN_FRAG + '\nvoid main() {');
+    };
+    mat.customProgramCacheKey = () => 'terrain';
+    return mat;
+  }
+
+  /** Marks forest floor under trees in the splat map (alpha channel), softened over neighbours. */
+  paintForest(list: Resource[]) {
+    const S = this.S, d = this.splatData;
+    const f = new Float32Array(S * S);
+    for (const r of list) if (r.kind === 'tree') {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = r.tx + dx, y = r.ty + dy;
+        if (x < 0 || y < 0 || x >= S || y >= S) continue;
+        f[y * S + x] = Math.max(f[y * S + x], dx || dy ? 0.55 : 1);
+      }
+    }
+    for (let i = 0; i < S * S; i++) d[i * 4 + 3] = Math.round(f[i] * 255);
+    this.splatTex.needsUpdate = true;
   }
 
   setActive(on: boolean) { this.canvas.style.display = on ? 'block' : 'none'; }
@@ -177,27 +259,41 @@ export class World3D {
         sum += TILE_H[t]; n++;
         if (t !== GRASS && t !== DIRT) land = false;
       }
-      h[cy * N + cx] = (n ? sum / n : 0) + (land ? (hash2(cx, cy) - 0.5) * 0.09 : 0);
+      h[cy * N + cx] = (n ? sum / n : 0) + (land ? (hash2(cx, cy) - 0.5) * 0.12 + (vnoise(cx * 0.2, cy * 0.2) - 0.5) * 0.12 : 0);
     }
     this.heights = h;
-    const pos: number[] = [], col: number[] = [];
-    const c = new THREE.Color();
-    const push = (x: number, z: number, color: THREE.Color) => { pos.push(x, h[z * N + x], z); col.push(color.r, color.g, color.b); };
+
+    // splat weights per tile; lush grass comes in noisy patches on open grassland
+    this.splatData = new Uint8Array(S * S * 4);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const i = y * S + x, t = map.tiles[i];
-      const base = TILE_COLORS[t][map.variant[i]];
-      const tri = (a: [number, number], b: [number, number], d: [number, number], k: number) => {
-        c.setHex(M.shade(base, 0.93 + hash2(x * 3 + k, y * 7) * 0.14));
-        push(a[0], a[1], c); push(b[0], b[1], c); push(d[0], d[1], c);
-      };
-      if ((x + y) % 2) { tri([x, y], [x, y + 1], [x + 1, y + 1], 0); tri([x, y], [x + 1, y + 1], [x + 1, y], 1); }
-      else { tri([x, y], [x, y + 1], [x + 1, y], 0); tri([x + 1, y], [x, y + 1], [x + 1, y + 1], 1); }
+      const i = y * S + x, t = map.tiles[i], o = i * 4;
+      const lush = vnoise(x * 0.22 + 3.1, y * 0.22 + 7.7) * 0.65 + vnoise(x * 0.5, y * 0.5) * 0.35;
+      this.splatData[o] = t === GRASS && lush > 0.62 ? 255 : 0;
+      this.splatData[o + 1] = t === DIRT ? 255 : 0;
+      this.splatData[o + 2] = t === SAND || t === FORD || t === WATER ? 255 : 0;
+    }
+    this.splatTex.dispose();
+    this.splatTex = new THREE.DataTexture(this.splatData, S, S, THREE.RGBAFormat);
+    this.splatTex.magFilter = this.splatTex.minFilter = THREE.LinearFilter;
+    this.splatTex.needsUpdate = true;
+    const sh = this.terrainMat.userData.shader as { uniforms: Record<string, { value: unknown }> } | undefined;
+    if (sh) { sh.uniforms.uSplat.value = this.splatTex; sh.uniforms.uMapSize.value = S; }
+
+    // height field (flat-shaded by the material, like the models)
+    const pos = new Float32Array(N * N * 3), idx: number[] = [];
+    for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
+      const o = (z * N + x) * 3;
+      pos[o] = x; pos[o + 1] = h[z * N + x]; pos[o + 2] = z;
+    }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const a = y * N + x, b = a + 1, c = a + N, d = c + 1;
+      if ((x + y) % 2) idx.push(a, c, d, a, d, b); else idx.push(a, c, b, b, c, d);
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
     geo.computeVertexNormals();
-    const terrain = new THREE.Mesh(geo, this.mat);
+    const terrain = new THREE.Mesh(geo, this.terrainMat);
     terrain.receiveShadow = true;
     this.root.add(terrain);
 
@@ -293,10 +389,12 @@ export class World3D {
 
   // ================================================================ entities
   addUnit(u: Unit) {
-    const mesh = new THREE.Mesh(M.unitGeometry(u.faction, u.kind, u.team), this.mat);
+    const gl = makeUnitModel(u.faction, u.kind, u.team, 'fog', (m) => this.withFog(m));
+    const mesh: THREE.Object3D = gl ? gl.root : new THREE.Mesh(M.unitGeometry(u.faction, u.kind, u.team), this.mat);
     mesh.castShadow = true;
     mesh.rotation.order = 'YXZ';
-    mesh.userData.ent = u;
+    mesh.traverse((o) => { o.userData.ent = u; });
+    if (gl) mesh.userData.anim = gl.anim;
     mesh.position.set(u.x, this.heightAt(u.x, u.y), u.y);
     mesh.rotation.y = u.angle;
     this.root.add(mesh);
@@ -334,6 +432,7 @@ export class World3D {
 
   /** Builds all resource meshes at once (trees are instanced: hundreds of them, few draw calls). */
   addResources(list: Resource[]) {
+    this.paintForest(list);
     const byVar: Resource[][] = [[], [], []];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (const r of list) {
@@ -403,8 +502,23 @@ export class World3D {
   }
 
   removeUnit(u: Unit) {
-    const o = u.obj as THREE.Mesh;
-    o.userData.ent = null;
+    const o = u.obj;
+    o.traverse((c) => { c.userData.ent = null; });
+    const anim = o.userData.anim as UnitAnim | undefined;
+    if (anim?.death) {
+      // play the model's own death clip, hold the last frame, then sink into the ground
+      const death = anim.death;
+      anim.mixer.stopAllAction();
+      death.reset().play();
+      const len = death.getClip().duration, dur = len + 1.4, y0 = o.position.y;
+      o.rotation.z = 0;
+      this.addFx(dur, (k, dt) => {
+        anim.mixer.update(dt);
+        const t = k * dur - len - 0.6;
+        if (t > 0) o.position.y = y0 - t * 0.5;
+      }, () => { anim.mixer.stopAllAction(); this.root.remove(o); });
+      return;
+    }
     const side = Math.random() < 0.5 ? 1 : -1;
     const y0 = o.position.y;
     this.addFx(1.6, (k) => {
@@ -512,8 +626,11 @@ export class World3D {
   syncUnit(g: GameScene, u: Unit, dt: number) {
     const o = u.obj;
     u.animT += dt;
-    const bob = u.moving ? Math.abs(Math.sin(u.animT * 11)) * 0.06 : 0;
-    const lunge = u.lunge > 0 ? 0.14 : 0;
+    const anim = o.userData.anim as UnitAnim | undefined;
+    // rigged models walk with their own animation; the procedural ones just bob
+    const bob = u.moving && !anim ? Math.abs(Math.sin(u.animT * 11)) * 0.06 : 0;
+    // a rigged model with an attack clip swings its weapon instead of lunging forward
+    const lunge = u.lunge > 0 && !anim?.attack ? 0.14 : 0;
     let diff = u.angle - o.rotation.y;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     o.rotation.y += diff * Math.min(1, dt * 14);
@@ -521,6 +638,35 @@ export class World3D {
     o.position.set(u.x + Math.cos(a) * lunge, this.heightAt(u.x, u.y) + bob, u.y - Math.sin(a) * lunge);
     o.rotation.z = u.working ? -Math.max(0, Math.sin(u.animT * 9)) * 0.25 : u.moving ? -0.06 : 0;
     o.visible = u.team === 0 || g.isVisibleAt(u.x, u.y);
+    if (anim) this.animateUnit(u, anim, o.visible, dt);
+  }
+
+  /** Blends a rigged unit's idle / walk / attack clips from its game state. */
+  animateUnit(u: Unit, anim: UnitAnim, visible: boolean, dt: number) {
+    // GameScene sets lunge when a strike lands: start a fresh swing, sped up if the unit attacks faster than the clip
+    if (anim.attack && u.lunge > anim.lunge) {
+      const len = anim.attack.getClip().duration;
+      anim.attack.timeScale = Math.max(1, len / (u.def.cooldown * 0.9));
+      anim.attack.reset().play();
+    }
+    anim.lunge = u.lunge;
+    // a unit that starts moving (chasing, or ordered away) drops its swing at once so it runs instead of sliding in the attack pose
+    const swinging = !!anim.attack?.isRunning() && !u.moving;
+    anim.w += ((u.moving ? 1 : 0) - anim.w) * Math.min(1, dt * (u.moving ? 16 : 10));
+    anim.a += ((swinging ? 1 : 0) - anim.a) * Math.min(1, dt * (u.moving ? 30 : 18));
+    if (anim.attack) {
+      anim.attack.setEffectiveWeight(anim.a);
+      if (!swinging && anim.a < 0.01) anim.attack.stop();
+    }
+    // weights are normalised by the mixer, so the looping clips give way while the swing plays
+    const rest = 1 - anim.a;
+    if (anim.walk) {
+      anim.walk.setEffectiveWeight(anim.w * rest);
+      // one walk cycle covers ~0.63 tiles at the model's scale
+      anim.walk.timeScale = Math.min(3, u.def.speed / 0.63);
+    }
+    anim.idle?.setEffectiveWeight((anim.walk ? 1 - anim.w : 1) * rest);
+    if (visible) anim.mixer.update(dt);
   }
 
   ring(i: number, geo: THREE.BufferGeometry, mat: THREE.Material) {
@@ -636,10 +782,19 @@ export class World3D {
     const buf = new Uint8Array(size * size * 4);
     const prevClear = this.renderer.getClearAlpha();
     this.renderer.setClearColor(0x000000, 0);
-    const shot = (key: string, geo: THREE.BufferGeometry) => {
-      mesh.geometry = geo;
-      geo.computeBoundingBox();
-      const bb = geo.boundingBox!;
+    /** Puts a procedural geometry (on the shared icon mesh) or a ready model in front of the icon camera. */
+    const stage = (src: THREE.BufferGeometry | THREE.Object3D) => {
+      if (src instanceof THREE.Object3D) { mesh.visible = false; scene.add(src); return src; }
+      mesh.visible = true;
+      mesh.geometry = src;
+      return mesh;
+    };
+    const unstage = (o: THREE.Object3D) => { if (o !== mesh) scene.remove(o); };
+    const unitSrc = (f: Faction, k: UnitKind, team: number) => makeUnitModel(f, k, team)?.root ?? M.unitGeometry(f, k, team);
+    const shot = (key: string, src: THREE.BufferGeometry | THREE.Object3D) => {
+      const obj = stage(src);
+      obj.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(obj);
       const center = bb.getCenter(new THREE.Vector3());
       cam.position.copy(center).addScaledVector(CAM_DIR, 20);
       cam.lookAt(center);
@@ -656,6 +811,7 @@ export class World3D {
       this.renderer.clear();
       this.renderer.render(scene, cam);
       this.renderer.readRenderTargetPixels(rt, 0, 0, size, size, buf);
+      unstage(obj);
       const cv = document.createElement('canvas');
       cv.width = size; cv.height = size;
       const ctx = cv.getContext('2d')!;
@@ -671,10 +827,10 @@ export class World3D {
     prt.texture.colorSpace = THREE.SRGBColorSpace;
     const pbuf = new Uint8Array(psize * psize * 4);
     const pdir = new THREE.Vector3(CAM_DIR.x, 0, CAM_DIR.z).normalize().setY(0.32).normalize();
-    const portrait = (key: string, geo: THREE.BufferGeometry, mounted: boolean) => {
-      mesh.geometry = geo;
-      mesh.rotation.y = Math.atan2(-pdir.z, pdir.x) + 0.55; // model faces +X: point it at the camera, then turn 3/4
-      mesh.updateMatrixWorld();
+    const portrait = (key: string, src: THREE.BufferGeometry | THREE.Object3D, mounted: boolean) => {
+      const obj = stage(src);
+      obj.rotation.y = Math.atan2(-pdir.z, pdir.x) + 0.55; // model faces +X: point it at the camera, then turn 3/4
+      obj.updateMatrixWorld(true);
       const [lo, hi] = mounted ? [0.62, 1.22] : [0.4, 1.0]; // waist to just above the head
       const half = (hi - lo) / 2 + 0.02;
       const tgt = new THREE.Vector3(0, (lo + hi) / 2, 0);
@@ -689,8 +845,9 @@ export class World3D {
       this.renderer.render(scene, cam);
       this.renderer.readRenderTargetPixels(prt, 0, 0, psize, psize, pbuf);
       fill.intensity = 0;
-      mesh.rotation.y = 0;
-      mesh.updateMatrixWorld();
+      obj.rotation.y = 0;
+      obj.updateMatrixWorld();
+      unstage(obj);
       const cv = document.createElement('canvas');
       cv.width = psize; cv.height = psize;
       const ctx = cv.getContext('2d')!;
@@ -702,12 +859,13 @@ export class World3D {
     };
     for (const f of ['native', 'conqueror'] as Faction[]) for (const team of [0, 1]) {
       for (const k of ['villager', 'melee', 'ranged', 'cavalry'] as UnitKind[]) {
-        shot(`u_${f}_${k}_${team}`, M.unitGeometry(f, k, team));
-        portrait(`p_${f}_${k}_${team}`, M.unitGeometry(f, k, team), k === 'cavalry');
+        shot(`u_${f}_${k}_${team}`, unitSrc(f, k, team));
+        portrait(`p_${f}_${k}_${team}`, unitSrc(f, k, team), k === 'cavalry');
       }
       for (const k of Object.keys(FACTIONS[f].buildings) as BuildingKind[]) shot(`b_${f}_${k}_${team}`, M.buildingGeometry(f, k, team));
     }
     for (let v = 0; v < 3; v++) shot(`tree_${v}`, M.treeGeometry(v));
+    mesh.visible = true;
     this.renderer.setRenderTarget(null);
     this.renderer.setClearColor(0x0b0d10, prevClear);
     rt.dispose();
