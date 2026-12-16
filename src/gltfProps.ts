@@ -27,6 +27,9 @@ const ANIMALS: Record<string, PropDef & { res: 'bison' }> = {
   guanaco: { res: 'bison', height: 0.8, yaw: Math.PI / 2 },
 };
 
+/** Folders under 3d_models/ that are not resource props (buildings etc.), so they are never planted as trees. */
+const NOT_PROPS = new Set(['casa_atacama', 'aldea_tulor', 'casa', 'casa_desierto', 'ruka']);
+
 /** Tree geometries by species, variants in file-name order. */
 const trees = new Map<string, THREE.BufferGeometry[]>();
 let treeList: THREE.BufferGeometry[] = [];
@@ -78,7 +81,7 @@ export async function loadPropModels() {
   const raw = new Map<string, { file: string; geo: THREE.BufferGeometry }[]>();
   await Promise.all(Object.entries(FILES).map(async ([path, url]) => {
     const m = /3d_models\/([^/]+)\/([^/]+)\.glb$/.exec(path);
-    if (!m) return;
+    if (!m || NOT_PROPS.has(m[1])) return;
     try {
       const gltf = await loader.loadAsync(url);
       const list = raw.get(m[1]) ?? [];
