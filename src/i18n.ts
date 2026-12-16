@@ -25,7 +25,7 @@ const EN: Dict = {
   // resources
   'res.food': 'food', 'res.wood': 'wood', 'res.gold': 'gold',
   'res.abbr.food': 'F', 'res.abbr.wood': 'W', 'res.abbr.gold': 'G',
-  'res.tree': 'Tree', 'res.bush': 'Berry Bush', 'res.gold_mine': 'Gold Mine', 'res.bison': 'Bison',
+  'res.tree': 'Tree', 'res.bush': 'Berry Bush', 'res.gold_mine': 'Gold Mine', 'res.bison': 'Guanaco',
   // HUD
   'ui.goal': '{me} — destroy the enemy {center} to win!',
   'ui.menu': 'Menu',
@@ -107,7 +107,7 @@ const ES: Dict = {
   'intro.skip': 'Saltar ▸▸',
   'res.food': 'comida', 'res.wood': 'madera', 'res.gold': 'oro',
   'res.abbr.food': 'C', 'res.abbr.wood': 'M', 'res.abbr.gold': 'O',
-  'res.tree': 'Árbol', 'res.bush': 'Arbusto de bayas', 'res.gold_mine': 'Mina de oro', 'res.bison': 'Bisonte',
+  'res.tree': 'Árbol', 'res.bush': 'Arbusto de bayas', 'res.gold_mine': 'Mina de oro', 'res.bison': 'Guanaco',
   'ui.goal': '{me}: ¡destruye la base enemiga ({center}) para ganar!',
   'ui.menu': 'Menú',
   'ui.cost': 'Coste: {cost}',

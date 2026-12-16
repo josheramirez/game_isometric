@@ -7,6 +7,7 @@ import { DIRT, FORD, GRASS, MapData, SAND, WATER } from './map';
 import { Building, Resource, Unit } from './entities';
 import * as M from './models';
 import { makeUnitModel, UnitAnim } from './gltfModels';
+import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies } from './gltfProps';
 import type { GameScene } from './scenes/GameScene';
 
 /** Camera elevation 30° + azimuth 45° gives the classic 2:1 isometric look. */
@@ -20,6 +21,24 @@ interface Fx { t: number; dur: number; step(k: number, dt: number): void; end():
 type Pickable = Unit | Building | Resource;
 
 const TILE_H: Record<number, number> = { [GRASS]: 0, [DIRT]: 0, [SAND]: -0.06, [FORD]: -0.3, [WATER]: -0.6 };
+
+/** Tree variant v: a glTF tree from 3d_models/ when any loaded, else one of the 3 procedural ones. */
+export function treeVariantCount() { return gltfTreeCount() || 3; }
+function treeGeo(v: number) { return gltfTreeCount() ? gltfTree(v) : M.treeGeometry(v); }
+/** glTF animal for the bison resource (the guanaco), else the procedural bison. */
+function bisonGeo() { return gltfAnimal('bison') ?? M.bisonGeometry(); }
+
+/**
+ * Which tree variant grows on a tile. glTF species form groves (low-frequency noise picks the species),
+ * and the variant within the species is random per tile.
+ */
+function treeVariantAt(tx: number, ty: number) {
+  const sp = gltfTreeSpecies();
+  if (!sp.length) return (tx * 7 + ty * 13) % 3;
+  const n = Math.min(0.999, Math.max(0, (vnoise(tx * 0.11 + 3.7, ty * 0.11 + 1.3) - 0.2) / 0.6));
+  const s = sp[Math.floor(n * sp.length)];
+  return s.first + Math.floor(hash2(tx * 3 + 1, ty * 5 + 2) * s.count) % s.count;
+}
 
 function hash2(x: number, y: number) {
   const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
@@ -433,11 +452,11 @@ export class World3D {
   /** Builds all resource meshes at once (trees are instanced: hundreds of them, few draw calls). */
   addResources(list: Resource[]) {
     this.paintForest(list);
-    const byVar: Resource[][] = [[], [], []];
+    const byVar: Resource[][] = Array.from({ length: treeVariantCount() }, () => []);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (const r of list) {
-      if (r.kind === 'tree') { byVar[(r.tx * 7 + r.ty * 13) % 3].push(r); continue; }
-      const geo = r.kind === 'gold' ? M.goldGeometry() : r.kind === 'bush' ? M.bushGeometry() : M.bisonGeometry();
+      if (r.kind === 'tree') { byVar[treeVariantAt(r.tx, r.ty)].push(r); continue; }
+      const geo = r.kind === 'gold' ? M.goldGeometry() : r.kind === 'bush' ? M.bushGeometry() : bisonGeo();
       const mesh = new THREE.Mesh(geo, this.mat);
       mesh.castShadow = true;
       mesh.position.set(r.x, this.heightAt(r.x, r.y), r.y);
@@ -449,7 +468,7 @@ export class World3D {
     }
     byVar.forEach((arr, v) => {
       if (!arr.length) return;
-      const im = new THREE.InstancedMesh(M.treeGeometry(v), this.mat, arr.length);
+      const im = new THREE.InstancedMesh(treeGeo(v), this.mat, arr.length);
       im.castShadow = true;
       im.userData.res = arr;
       arr.forEach((r, i) => {
@@ -864,7 +883,7 @@ export class World3D {
       }
       for (const k of Object.keys(FACTIONS[f].buildings) as BuildingKind[]) shot(`b_${f}_${k}_${team}`, M.buildingGeometry(f, k, team));
     }
-    for (let v = 0; v < 3; v++) shot(`tree_${v}`, M.treeGeometry(v));
+    for (let v = 0; v < treeVariantCount(); v++) shot(`tree_${v}`, treeGeo(v));
     mesh.visible = true;
     this.renderer.setRenderTarget(null);
     this.renderer.setClearColor(0x0b0d10, prevClear);

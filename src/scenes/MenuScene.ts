@@ -3,6 +3,7 @@ import { Difficulty, DIFFICULTY, Faction, FACTIONS, TILE_H, TILE_W } from '../co
 import { mulberry32 } from '../iso';
 import { unlockAudio } from '../sound';
 import { getLang, LANG_NAMES, LANGS, setLang, t } from '../i18n';
+import { treeVariantCount } from '../world3d';
 
 const FONT = '"Trebuchet MS", "Segoe UI", Roboto, sans-serif';
 
@@ -56,7 +57,7 @@ export class MenuScene extends Phaser.Scene {
       this.objs.push(img);
     }
     const deco: { x: number; y: number; k: string }[] = [];
-    for (let i = 0; i < Math.floor((W * H) / 9000); i++) deco.push({ x: rnd() * W, y: rnd() * H, k: `tree_${Math.floor(rnd() * 3)}` });
+    for (let i = 0; i < Math.floor((W * H) / 9000); i++) deco.push({ x: rnd() * W, y: rnd() * H, k: `tree_${Math.floor(rnd() * treeVariantCount())}` });
     deco.sort((a, b) => a.y - b.y).forEach((d) => this.objs.push(this.add.image(d.x, d.y, d.k).setOrigin(0.5, 0.92).setScale(0.6 + rnd() * 0.25)));
     this.objs.push(this.add.rectangle(0, 0, W, H, 0x0b0805, 0.55).setOrigin(0));
 
