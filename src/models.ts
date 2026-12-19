@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BuildingKind, Faction, FACTIONS, TEAM_COLORS, UnitKind } from './config';
+import { gltfBuilding } from './gltfProps';
 
 type V3 = [number, number, number];
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -488,6 +489,9 @@ function conquerorBuilding(m: Mb, kind: BuildingKind, s: number, team: number) {
   }
 }
 
+/** Where the team flag stands on glTF buildings, which carry no team colors of their own: x, z, height. */
+const GLTF_FLAGS: Partial<Record<BuildingKind, V3>> = { center: [0.1, -0.95, 1.6], house: [0.66, -0.66, 1.35] };
+
 const bldCache = new Map<string, THREE.BufferGeometry>();
 export function buildingGeometry(f: Faction, kind: BuildingKind, team: number) {
   const key = `${f}_${kind}_${team}`;
@@ -495,7 +499,12 @@ export function buildingGeometry(f: Faction, kind: BuildingKind, team: number) {
   if (!g) {
     const m = new Mb();
     const s = FACTIONS[f].buildings[kind].size;
-    if (f === 'native') nativeBuilding(m, kind, s, team); else conquerorBuilding(m, kind, s, team);
+    const model = gltfBuilding(f, kind);
+    if (model) {
+      m.parts.push(model.clone().deleteAttribute('normal')); // merge() recomputes the normals
+      const [x, z, h] = GLTF_FLAGS[kind] ?? [s / 2 - 0.2, s / 2 - 0.2, 1];
+      flag(m, x, z, 0, h, team);
+    } else if (f === 'native') nativeBuilding(m, kind, s, team); else conquerorBuilding(m, kind, s, team);
     g = m.merge();
     bldCache.set(key, g);
   }

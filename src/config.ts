@@ -101,7 +101,7 @@ const NATIVE: FactionDef = {
       attack: 5, range: 6, cooldown: 2, projectile: 'arrow',
     },
     house: {
-      name: 'Tipi', desc: 'Shelter for 5 more people.',
+      name: 'Ruka', desc: 'Shelter for 5 more people.',
       cost: { wood: 25 }, hp: 450, size: 2, buildTime: 18, sight: 4, pop: 5, trains: [], dropoff: [],
     },
     camp: {

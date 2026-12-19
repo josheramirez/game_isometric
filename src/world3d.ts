@@ -7,7 +7,7 @@ import { DIRT, FORD, GRASS, MapData, SAND, WATER } from './map';
 import { Building, Resource, Unit } from './entities';
 import * as M from './models';
 import { makeUnitModel, UnitAnim } from './gltfModels';
-import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies } from './gltfProps';
+import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies, makeGltfAnimal } from './gltfProps';
 import type { GameScene } from './scenes/GameScene';
 
 /** Camera elevation 30° + azimuth 45° gives the classic 2:1 isometric look. */
@@ -19,13 +19,15 @@ const SUN_DIR = new THREE.Vector3(-0.9, 1.7, 0.35).normalize();
 
 interface Fx { t: number; dur: number; step(k: number, dt: number): void; end(): void }
 type Pickable = Unit | Building | Resource;
+/** The part of a rigged model's animation state that playDeath needs (animals carry just this, units a full UnitAnim). */
+type DeathAnim = Pick<UnitAnim, 'mixer' | 'death'>;
 
 const TILE_H: Record<number, number> = { [GRASS]: 0, [DIRT]: 0, [SAND]: -0.06, [FORD]: -0.3, [WATER]: -0.6 };
 
 /** Tree variant v: a glTF tree from 3d_models/ when any loaded, else one of the 3 procedural ones. */
 export function treeVariantCount() { return gltfTreeCount() || 3; }
 function treeGeo(v: number) { return gltfTreeCount() ? gltfTree(v) : M.treeGeometry(v); }
-/** glTF animal for the bison resource (the guanaco), else the procedural bison. */
+/** Static glTF animal for the bison resource when it has no rigged one, else the procedural bison. */
 function bisonGeo() { return gltfAnimal('bison') ?? M.bisonGeometry(); }
 
 /**
@@ -246,6 +248,7 @@ export class World3D {
     const disposeMats = (o: THREE.Object3D) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
       if (m && (m as THREE.Material & { _fx?: boolean })._fx) m.dispose();
+      (o as THREE.SkinnedMesh).skeleton?.dispose(); // bone textures
     };
     this.root.traverse(disposeMats);
     for (const t of this.trees) t.dispose();
@@ -456,12 +459,14 @@ export class World3D {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (const r of list) {
       if (r.kind === 'tree') { byVar[treeVariantAt(r.tx, r.ty)].push(r); continue; }
-      const geo = r.kind === 'gold' ? M.goldGeometry() : r.kind === 'bush' ? M.bushGeometry() : bisonGeo();
-      const mesh = new THREE.Mesh(geo, this.mat);
+      const animal = r.kind === 'bison' ? makeGltfAnimal('bison', this.mat, hash2(r.ty, r.tx)) : null;
+      const mesh = animal?.root
+        ?? new THREE.Mesh(r.kind === 'gold' ? M.goldGeometry() : r.kind === 'bush' ? M.bushGeometry() : bisonGeo(), this.mat);
+      if (animal) mesh.userData.anim = animal.anim;
       mesh.castShadow = true;
       mesh.position.set(r.x, this.heightAt(r.x, r.y), r.y);
       mesh.rotation.y = hash2(r.tx, r.ty) * Math.PI * 2;
-      mesh.userData.ent = r;
+      mesh.traverse((o) => { o.userData.ent = r; });
       this.root.add(mesh);
       this.resMeshes.add(mesh);
       r.obj = mesh;
@@ -516,28 +521,32 @@ export class World3D {
     } else if (r.obj) {
       const o = r.obj;
       this.resMeshes.delete(o);
+      if (this.playDeath(o)) return;
       this.addFx(0.5, (k) => o.scale.setScalar(1 - k), () => this.root.remove(o));
     }
+  }
+
+  /** Plays a rigged model's own death clip, holds the last frame, then sinks it into the ground. False if it has none. */
+  playDeath(o: THREE.Object3D) {
+    const anim = o.userData.anim as DeathAnim | undefined;
+    if (!anim?.death) return false;
+    const { mixer, death } = anim;
+    mixer.stopAllAction();
+    death.reset().play();
+    const len = death.getClip().duration, dur = len + 1.4, y0 = o.position.y;
+    o.rotation.z = 0;
+    this.addFx(dur, (k, dt) => {
+      mixer.update(dt);
+      const t = k * dur - len - 0.6;
+      if (t > 0) o.position.y = y0 - t * 0.5;
+    }, () => { mixer.stopAllAction(); this.root.remove(o); });
+    return true;
   }
 
   removeUnit(u: Unit) {
     const o = u.obj;
     o.traverse((c) => { c.userData.ent = null; });
-    const anim = o.userData.anim as UnitAnim | undefined;
-    if (anim?.death) {
-      // play the model's own death clip, hold the last frame, then sink into the ground
-      const death = anim.death;
-      anim.mixer.stopAllAction();
-      death.reset().play();
-      const len = death.getClip().duration, dur = len + 1.4, y0 = o.position.y;
-      o.rotation.z = 0;
-      this.addFx(dur, (k, dt) => {
-        anim.mixer.update(dt);
-        const t = k * dur - len - 0.6;
-        if (t > 0) o.position.y = y0 - t * 0.5;
-      }, () => { anim.mixer.stopAllAction(); this.root.remove(o); });
-      return;
-    }
+    if (this.playDeath(o)) return;
     const side = Math.random() < 0.5 ? 1 : -1;
     const y0 = o.position.y;
     this.addFx(1.6, (k) => {
@@ -626,6 +635,7 @@ export class World3D {
     this.time += dt;
     if (this.water) this.water.position.y = -0.17 + Math.sin(this.time * 1.3) * 0.015;
     for (const u of g.units) this.syncUnit(g, u, dt);
+    for (const o of this.resMeshes) if (o.visible) (o.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
     for (const b of g.buildings) {
       b.obj.visible = b.team === 0 || b.seen;
       if (!b.complete) this.refreshBuilding(b);

@@ -42,7 +42,7 @@ npm run ios              # build, sync and open Xcode
 Win by destroying the enemy town center (the **Great Lodge** or the **Fort**). You lose if yours falls.
 
 - **Economy:** gatherers collect food (berry bushes, bison, farms), wood (trees) and gold (mines). They carry it back to the town center or a Cache/Storehouse.
-- **Population:** each Tipi/Cabin adds 5 to the population cap (maximum 100).
+- **Population:** each Ruka/Cabin adds 5 to the population cap (maximum 100).
 - **Army:** train soldiers at the War Lodge/Barracks and the Horse Corral/Stable. Lookouts and Watchtowers defend your town by themselves.
 - **Counters:** spearmen and pikes beat cavalry, cavalry beats ranged units, and ranged units and fast warriors beat slow infantry.
 - **The river** can only be crossed at its three fords, which are good places to defend.

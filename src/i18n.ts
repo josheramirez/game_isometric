@@ -196,7 +196,7 @@ const FACTIONS_ES: Record<Faction, FactionText> = {
     },
     buildings: {
       center: { name: 'Gran Casa Comunal', desc: 'Corazón de tu nación. Entrena recolectores y almacena todos los recursos. Si cae, pierdes.' },
-      house: { name: 'Tipi', desc: 'Refugio para 5 personas más.' },
+      house: { name: 'Ruka', desc: 'Refugio para 5 personas más.' },
       camp: { name: 'Depósito', desc: 'Punto de entrega de comida, madera y oro.' },
       farm: { name: 'Campo de las Tres Hermanas', desc: 'Maíz, frijoles y calabaza: comida inagotable. Lo trabaja un recolector.' },
       barracks: { name: 'Casa de Guerra', desc: 'Entrena guerreros y arqueros.' },
