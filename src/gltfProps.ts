@@ -2,7 +2,7 @@
 // Every .glb found there is picked up at build time: a folder listed in ANIMALS is a huntable animal, one in BUILDINGS a building, any other folder is a tree species
 // whose files are its variants. Each model is baked into one flat-shaded, vertex-colored geometry (material colors -> vertex colors),
 // so it renders with the shared world material: instancing, fog of war and the falling-tree effect keep working.
-// An animal exported with a skeleton stays rigged instead: it plays its Idle clip, and Death once it is used up.
+// An animal exported with a skeleton stays rigged instead: it plays its Idle clip (and Walk, if it roams: see wildlife.ts), and Death once it is used up.
 // Conventions match models.ts: 1 tile = 1 world unit, ground at y = 0, footprint centered on the origin, animals face +X.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -190,11 +190,11 @@ export function makeGltfAnimal(res: string, mat: THREE.Material, phase: number) 
     const clip = t.clips.find((c) => re.test(c.name));
     return clip ? mixer.clipAction(clip) : null;
   };
-  const idle = action(/idle/i), death = action(/death|die/i);
+  const idle = action(/idle/i), walk = action(/^walk/i), death = action(/death|die/i);
   if (idle) { idle.play(); idle.time = phase * idle.getClip().duration; }
   if (death) { death.setLoop(THREE.LoopOnce, 1); death.clampWhenFinished = true; }
   mixer.update(0);
-  return { root, anim: { mixer, death } };
+  return { root, anim: { mixer, death }, idle, walk };
 }
 /** The static glTF model standing for a resource kind, if any. */
 export function gltfAnimal(res: string) { return animals.get(res) ?? null; }

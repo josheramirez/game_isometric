@@ -8,6 +8,7 @@ import { Building, Resource, Unit } from './entities';
 import * as M from './models';
 import { makeUnitModel, UnitAnim } from './gltfModels';
 import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies, makeGltfAnimal } from './gltfProps';
+import { Roamer, Terrain } from './wildlife';
 import type { GameScene } from './scenes/GameScene';
 
 /** Camera elevation 30° + azimuth 45° gives the classic 2:1 isometric look. */
@@ -136,6 +137,8 @@ export class World3D {
   fx: Fx[] = [];
   trees: THREE.InstancedMesh[] = [];
   resMeshes = new Set<THREE.Object3D>();
+  /** The animals that wander around, by resource. */
+  roamers = new Map<Resource, Roamer>();
   time = 0;
   raycaster = new THREE.Raycaster();
   plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -257,6 +260,7 @@ export class World3D {
     this.rings = [];
     this.trees = [];
     this.resMeshes.clear();
+    this.roamers.clear();
     this.ghost = this.ghostFoot = this.rally = this.water = null;
     this.setActive(false);
   }
@@ -457,6 +461,7 @@ export class World3D {
     this.paintForest(list);
     const byVar: Resource[][] = Array.from({ length: treeVariantCount() }, () => []);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    let herd = 0;
     for (const r of list) {
       if (r.kind === 'tree') { byVar[treeVariantAt(r.tx, r.ty)].push(r); continue; }
       const animal = r.kind === 'bison' ? makeGltfAnimal('bison', this.mat, hash2(r.ty, r.tx)) : null;
@@ -470,6 +475,10 @@ export class World3D {
       this.root.add(mesh);
       this.resMeshes.add(mesh);
       r.obj = mesh;
+      // half the herd roams; the map adds animals in mirrored pairs, so take every other pair to treat both sides alike
+      if (animal?.idle && animal.walk && (herd++ >> 1) % 2 === 0) {
+        this.roamers.set(r, new Roamer(mesh, new THREE.Vector2(r.x, r.y), animal.anim.mixer, animal.idle, animal.walk));
+      }
     }
     byVar.forEach((arr, v) => {
       if (!arr.length) return;
@@ -521,6 +530,7 @@ export class World3D {
     } else if (r.obj) {
       const o = r.obj;
       this.resMeshes.delete(o);
+      this.roamers.delete(r);
       if (this.playDeath(o)) return;
       this.addFx(0.5, (k) => o.scale.setScalar(1 - k), () => this.root.remove(o));
     }
@@ -635,7 +645,7 @@ export class World3D {
     this.time += dt;
     if (this.water) this.water.position.y = -0.17 + Math.sin(this.time * 1.3) * 0.015;
     for (const u of g.units) this.syncUnit(g, u, dt);
-    for (const o of this.resMeshes) if (o.visible) (o.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
+    this.syncAnimals(g, dt);
     for (const b of g.buildings) {
       b.obj.visible = b.team === 0 || b.seen;
       if (!b.complete) this.refreshBuilding(b);
@@ -650,6 +660,31 @@ export class World3D {
       if (k >= 1) { f.end(); this.fx.splice(this.fx.indexOf(f), 1); }
     }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  syncAnimals(g: GameScene, dt: number) {
+    // animals a villager is gathering from, or will come back to after dropping off its load
+    const hunted = new Set<unknown>();
+    for (const u of g.units) {
+      if (u.order.type === 'gather') hunted.add(u.order.r);
+      else if (u.order.type === 'return') hunted.add(u.lastRes?.r);
+    }
+    const terrain: Terrain = {
+      free: (x, z) => {
+        const tx = Math.floor(x), ty = Math.floor(z), r = g.resAt[ty * g.S + tx];
+        if (tx < 0 || ty < 0 || tx >= g.S || ty >= g.S || !g.explored[ty * g.S + tx]) return false;
+        // a roamer's own tile is blocked for units, but there is nothing on it while the animal is away
+        if (g.grid.isBlocked(tx, ty) && !(r && this.roamers.has(r))) return false;
+        return this.heightAt(x, z) > -0.1; // keeps its feet dry
+      },
+      height: (x, z) => this.heightAt(x, z),
+    };
+    for (const r of g.resources) {
+      if (!r.obj?.visible) continue;
+      const roamer = this.roamers.get(r);
+      if (roamer) roamer.update(dt, hunted.has(r), terrain, this.roamers.values());
+      else (r.obj.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
+    }
   }
 
   syncUnit(g: GameScene, u: Unit, dt: number) {
@@ -718,7 +753,8 @@ export class World3D {
       } else {
         const size = s instanceof Building ? s.size : 1;
         const r = this.ring(i++, s instanceof Building ? this.squareGeo : this.ringGeo, mat);
-        r.position.set(s.x, s instanceof Building ? 0.08 : this.heightAt(s.x, s.y) + 0.04, s.y);
+        const p = s instanceof Resource && s.obj ? s.obj.position : { x: s.x, z: s.y }; // animals may have strayed from their tile
+        r.position.set(p.x, s instanceof Building ? 0.08 : this.heightAt(p.x, p.z) + 0.04, p.z);
         r.scale.setScalar(s instanceof Building ? (size / 2 + 0.06) * Math.SQRT2 : 1.4);
       }
     }
