@@ -7,6 +7,7 @@ import {
 } from '../config';
 import * as THREE from 'three';
 import { World3D } from '../world3d';
+import { setIdle } from '../quality';
 import { generateMap, MapData, RES_AMOUNT, WATER, FORD, DIRT, SAND } from '../map';
 import { findPath, Grid, P, smoothPath, lineClear } from '../path';
 import { Building, distTo, Ent, Gatherable, Order, rectDist, Resource, Unit } from '../entities';
@@ -398,9 +399,12 @@ export class GameScene extends Phaser.Scene {
   // =============================================================== main loop
   update(_time: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 0.1);
+    const idle = (this.paused || !!this.over) && !!this.ui?.overlay;
+    setIdle(idle);
     if (this.cinematic) { this.render(dt); return; }
     this.updateCamera(dt);
-    if (this.paused || this.over) { this.render(0); return; }
+    // behind the pause / end panel nothing moves: the last frame stays on screen until the camera or the window changes
+    if (this.paused || this.over) { if (!idle || this.world.stale) this.render(0); return; }
     this.elapsed += dt;
     this.attackWarnT -= dt;
     this.popWarnT -= dt;

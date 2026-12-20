@@ -6,9 +6,9 @@ import type { P } from './path';
 export class Resource {
   readonly isResource = true;
   dead = false;
-  /** 3D handle: either an individual mesh or a slot in an instanced mesh (trees). */
+  /** 3D handle: either an individual mesh or a place in an instanced mesh (trees). */
   obj: THREE.Object3D | null = null;
-  inst: { mesh: THREE.InstancedMesh; idx: number; m: THREE.Matrix4 } | null = null;
+  inst: { mesh: THREE.InstancedMesh; m: THREE.Matrix4 } | null = null;
   shown = true;
   constructor(public id: number, public kind: ResKind, public tx: number, public ty: number, public amount: number) {}
   get resType(): ResType { return this.kind === 'tree' ? 'wood' : this.kind === 'gold' ? 'gold' : 'food'; }

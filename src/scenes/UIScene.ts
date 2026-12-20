@@ -3,6 +3,8 @@ import { BUILD_MENU, BuildingKind, Cost, MAP_SIZE, TEAM_COLORS, TEAM_CSS, UnitKi
 import { Building, Resource, Unit } from '../entities';
 import type { GameScene } from './GameScene';
 import { isMuted, setMuted, sfx, unlockAudio } from '../sound';
+import { art, artImage, box, BoxStyle, boxTexture, hudChanged } from '../hud';
+import { getQuality, toggleQuality } from '../quality';
 import { costLong, costShort, getLang, resName, setLang, t as tr } from '../i18n';
 
 const FONT = '"Trebuchet MS", "Segoe UI", Roboto, sans-serif';
@@ -20,7 +22,11 @@ interface BtnSpec {
   small?: boolean;
 }
 
-type Btn = Phaser.GameObjects.Container & { spec?: BtnSpec; bgG?: Phaser.GameObjects.Graphics; prog?: Phaser.GameObjects.Graphics };
+type Btn = Phaser.GameObjects.Container & { spec?: BtnSpec; bgG?: Phaser.GameObjects.Image; prog?: Phaser.GameObjects.Graphics };
+
+const BTN: BoxStyle = { r: 6, fill: 0x2b241b, line: 0x8a6a3a };
+const BTN_HOVER: BoxStyle = { r: 6, fill: 0x4a3a26, line: 0xe0b870 };
+const BTN_ON: BoxStyle = { r: 6, fill: 0x2f6a2f, line: 0x8ef07a };
 
 export class UIScene extends Phaser.Scene {
   g!: GameScene;
@@ -39,6 +45,7 @@ export class UIScene extends Phaser.Scene {
   mm = { x: 0, y: 0, w: 0, h: 0, f: 1 };
   mmTex!: Phaser.Textures.CanvasTexture;
   mmImg!: ImageData;
+  mmLast = new Uint32Array(0);
   mmT = 0;
   mmGfx!: Phaser.GameObjects.Graphics;
   boxGfx!: Phaser.GameObjects.Graphics;
@@ -68,6 +75,7 @@ export class UIScene extends Phaser.Scene {
     this.mmTex = this.textures.createCanvas('minimap', S, S)!;
     this.mmTex.setFilter(Phaser.Textures.FilterMode.NEAREST);
     this.mmImg = this.mmTex.context.createImageData(S, S);
+    this.mmLast = new Uint32Array(S * S);
     this.boxGfx = this.add.graphics().setDepth(50);
 
     const bus = this.g.bus;
@@ -107,22 +115,18 @@ export class UIScene extends Phaser.Scene {
   }
 
   panelBg(x: number, y: number, w: number, h: number, alpha = 0.92) {
-    const gfx = this.add.graphics();
-    gfx.fillStyle(0x17120d, alpha); gfx.fillRoundedRect(x, y, w, h, 8);
-    gfx.lineStyle(2, 0x6b5232, 1); gfx.strokeRoundedRect(x, y, w, h, 8);
-    gfx.lineStyle(1, 0xc9a66b, 0.25); gfx.strokeRoundedRect(x + 3, y + 3, w - 6, h - 6, 6);
-    return gfx;
+    w = Math.round(w); h = Math.round(h);
+    return art(this, x, y, `art_panel_${w}_${h}_${alpha}`, w, h, (gfx, px, py) => {
+      gfx.fillStyle(0x17120d, alpha); gfx.fillRoundedRect(px, py, w, h, 8);
+      gfx.lineStyle(2, 0x6b5232, 1); gfx.strokeRoundedRect(px, py, w, h, 8);
+      gfx.lineStyle(1, 0xc9a66b, 0.25); gfx.strokeRoundedRect(px + 3, py + 3, w - 6, h - 6, 6);
+    });
   }
 
   makeButton(x: number, y: number, size: number, spec: BtnSpec): Btn {
     const c = this.add.container(x + size / 2, y + size / 2) as Btn;
-    const bg = this.add.graphics();
-    const draw = (hover: boolean) => {
-      bg.clear();
-      bg.fillStyle(hover ? 0x4a3a26 : 0x2b241b, 1); bg.fillRoundedRect(-size / 2, -size / 2, size, size, 6);
-      bg.lineStyle(2, hover ? 0xe0b870 : 0x8a6a3a, 1); bg.strokeRoundedRect(-size / 2, -size / 2, size, size, 6);
-    };
-    draw(false);
+    const bg = artImage(this, -size / 2, -size / 2, boxTexture(this, size, size, BTN));
+    const draw = (hover: boolean) => bg.setTexture(boxTexture(this, size, size, hover ? BTN_HOVER : BTN));
     c.add(bg);
     c.bgG = bg;
     if (spec.icon) {
@@ -179,8 +183,7 @@ export class UIScene extends Phaser.Scene {
     if (color === '#ffd27a') sfx.error();
     const t = this.text(0, 0, msg, 14, color, true).setOrigin(0.5, 0);
     t.setWordWrapWidth(Math.min(560, this.W - 40));
-    const bg = this.add.graphics();
-    bg.fillStyle(0x000000, 0.55); bg.fillRoundedRect(-t.width / 2 - 10, -4, t.width + 20, t.height + 8, 6);
+    const bg = box(this, -t.width / 2 - 10, -4, t.width + 20, t.height + 8, { r: 6, fill: 0x000000, alpha: 0.55 });
     const c = this.add.container(this.W / 2, 0, [bg, t]).setDepth(40);
     this.toasts.push(c);
     if (this.toasts.length > 3) this.toasts.shift()!.destroy();
@@ -209,10 +212,10 @@ export class UIScene extends Phaser.Scene {
 
     // ---- top bar
     const topH = 36;
-    const top = this.add.graphics();
-    top.fillStyle(0x17120d, 0.88); top.fillRect(0, 0, W, topH);
-    top.lineStyle(2, 0x6b5232, 1); top.lineBetween(0, topH, W, topH);
-    this.layoutObjs.push(top);
+    this.layoutObjs.push(
+      this.add.rectangle(0, 0, W, topH, 0x17120d, 0.88).setOrigin(0),
+      this.add.rectangle(0, topH - 1, W, 2, 0x6b5232).setOrigin(0),
+    );
     this.blocks.push(new Phaser.Geom.Rectangle(0, 0, W, topH));
     const items: [string, string][] = [['food', 'ic_food'], ['wood', 'ic_wood'], ['gold', 'ic_gold'], ['pop', 'ic_pop']];
     const step = Math.min(110, (W - 110) / 4);
@@ -246,12 +249,11 @@ export class UIScene extends Phaser.Scene {
 
     // ---- minimap
     this.mm = { x: 10, y: py + (ph - mmH) / 2, w: mmW, h: mmH, f: mmW / (MAP_SIZE * 64) };
-    const mmBg = this.add.graphics();
-    mmBg.fillStyle(0x050607, 1);
-    mmBg.fillPoints([{ x: this.mm.x + mmW / 2, y: this.mm.y - 3 }, { x: this.mm.x + mmW + 5, y: this.mm.y + mmH / 2 }, { x: this.mm.x + mmW / 2, y: this.mm.y + mmH + 3 }, { x: this.mm.x - 5, y: this.mm.y + mmH / 2 }], true);
-    mmBg.lineStyle(2, 0x8a6a3a, 1);
-    mmBg.strokePoints([{ x: this.mm.x + mmW / 2, y: this.mm.y - 3 }, { x: this.mm.x + mmW + 5, y: this.mm.y + mmH / 2 }, { x: this.mm.x + mmW / 2, y: this.mm.y + mmH + 3 }, { x: this.mm.x - 5, y: this.mm.y + mmH / 2 }], true);
-    this.layoutObjs.push(mmBg);
+    this.layoutObjs.push(art(this, this.mm.x - 5, this.mm.y - 3, `art_minimap_${mmW}`, mmW + 10, mmH + 6, (gfx, x, y) => {
+      const diamond = [{ x: x + 5 + mmW / 2, y }, { x: x + mmW + 10, y: y + 3 + mmH / 2 }, { x: x + 5 + mmW / 2, y: y + mmH + 6 }, { x, y: y + 3 + mmH / 2 }];
+      gfx.fillStyle(0x050607, 1); gfx.fillPoints(diamond, true);
+      gfx.lineStyle(2, 0x8a6a3a, 1); gfx.strokePoints(diamond, true);
+    }));
     const cont = this.add.container(this.mm.x + mmW / 2, this.mm.y);
     const img = this.add.image(0, 0, 'minimap').setOrigin(0, 0).setRotation(Math.PI / 4).setScale(mmW / (MAP_SIZE * Math.SQRT2));
     cont.add(img);
@@ -293,11 +295,8 @@ export class UIScene extends Phaser.Scene {
   updateBoxBtn() {
     if (!this.boxBtn) return;
     const on = this.g.boxMode;
-    const bg = this.boxBtn.bgG!;
     const s = this.boxBtn.width;
-    bg.clear();
-    bg.fillStyle(on ? 0x2f6a2f : 0x2b241b, 1); bg.fillRoundedRect(-s / 2, -s / 2, s, s, 6);
-    bg.lineStyle(2, on ? 0x8ef07a : 0x8a6a3a, 1); bg.strokeRoundedRect(-s / 2, -s / 2, s, s, 6);
+    this.boxBtn.bgG!.setTexture(boxTexture(this, s, s, on ? BTN_ON : BTN));
   }
 
   // ================================================================= selection panel
@@ -343,10 +342,8 @@ export class UIScene extends Phaser.Scene {
     if (P.narrow) {
       if (sel.length) {
         const y = P.y - 26;
-        const bg = this.add.graphics();
         const w = Math.min(this.W - 70, 420);
-        bg.fillStyle(0x17120d, 0.85); bg.fillRoundedRect(6, y, w, 22, 6);
-        this.panelObjs.push(bg);
+        this.panelObjs.push(box(this, 6, y, w, 22, { r: 6, fill: 0x17120d, alpha: 0.85 }));
         this.blocks.push(new Phaser.Geom.Rectangle(6, y, w, 22));
         const t = this.text(14, y + 11, title, 12, titleColor, true).setOrigin(0, 0.5);
         this.panelObjs.push(t);
@@ -357,10 +354,10 @@ export class UIScene extends Phaser.Scene {
       // portrait box: half-body image of the selected unit (or the building's icon), with a border
       const bx = P.infoX, by = P.y + (P.h - P.pbox) / 2, bw = P.pbox;
       const pick = sel.find((e) => e instanceof Unit || e instanceof Building) as Unit | Building | undefined;
-      const box = this.add.graphics();
-      box.fillStyle(0x0c0a08, 1); box.fillRoundedRect(bx, by, bw, bw, 8);
-      box.fillStyle(0x3a2c1c, 0.55); box.fillRoundedRect(bx + 4, by + 4, bw - 8, (bw - 8) * 0.55, { tl: 5, tr: 5, bl: 0, br: 0 });
-      this.panelObjs.push(box);
+      this.panelObjs.push(art(this, bx, by, `art_portrait_${bw}`, bw, bw, (gfx, px, py) => {
+        gfx.fillStyle(0x0c0a08, 1); gfx.fillRoundedRect(px, py, bw, bw, 8);
+        gfx.fillStyle(0x3a2c1c, 0.55); gfx.fillRoundedRect(px + 4, py + 4, bw - 8, (bw - 8) * 0.55, { tl: 5, tr: 5, bl: 0, br: 0 });
+      }));
       if (pick) {
         const key = pick instanceof Unit ? `p_${pick.faction}_${pick.kind}_${pick.team}` : `b_${pick.faction}_${pick.kind}_${pick.team}`;
         const img = this.add.image(bx + bw / 2, by + bw / 2, key);
@@ -373,10 +370,11 @@ export class UIScene extends Phaser.Scene {
           this.panelObjs.push(n);
         }
       }
-      const frame = this.add.graphics();
-      frame.lineStyle(3, 0x6b5232, 1); frame.strokeRoundedRect(bx, by, bw, bw, 8);
-      frame.lineStyle(1.5, pick ? (pick.team === 0 ? 0xe0b870 : 0xd06a50) : 0x8a6a3a, 1); frame.strokeRoundedRect(bx + 3, by + 3, bw - 6, bw - 6, 6);
-      this.panelObjs.push(frame);
+      const rim = pick ? (pick.team === 0 ? 0xe0b870 : 0xd06a50) : 0x8a6a3a;
+      this.panelObjs.push(art(this, bx, by, `art_frame_${bw}_${rim}`, bw, bw, (gfx, px, py) => {
+        gfx.lineStyle(3, 0x6b5232, 1); gfx.strokeRoundedRect(px, py, bw, bw, 8);
+        gfx.lineStyle(1.5, rim, 1); gfx.strokeRoundedRect(px + 3, py + 3, bw - 6, bw - 6, 6);
+      }));
 
       const x = P.infoX + bw + 12, y = P.y + 12, tw = P.infoW - bw - 12;
       const t = this.text(x, y, title, 15, titleColor, true);
@@ -555,8 +553,11 @@ export class UIScene extends Phaser.Scene {
       const i = Math.floor(u.y) * S + Math.floor(u.x);
       px[i] = abgr(u.team === 0 ? 0x9cc4ff : 0xff8a7a);
     }
+    if (px.every((c, i) => c === this.mmLast[i])) return;
+    this.mmLast.set(px);
     this.mmTex.context.putImageData(this.mmImg, 0, 0);
     this.mmTex.refresh();
+    hudChanged();
   }
 
   // ================================================================= overlays
@@ -570,6 +571,7 @@ export class UIScene extends Phaser.Scene {
     this.buildOverlay(tr('pause.title'), help, [
       [tr('pause.resume'), () => { this.closeOverlay(); this.g.paused = false; }],
       [isMuted() ? tr('pause.soundOff') : tr('pause.soundOn'), () => { setMuted(!isMuted()); this.closeOverlay(); this.showPause(); }],
+      [tr(`quality.${getQuality()}`), () => { toggleQuality(); this.g.world.applyQuality(); this.closeOverlay(); this.showPause(); }],
       [tr('pause.lang'), () => { setLang(getLang() === 'es' ? 'en' : 'es'); this.closeOverlay(); this.layout(); this.showPause(); }],
       [tr('pause.restart'), () => this.restart()],
       [tr('pause.menu'), () => this.toMenu()],
@@ -601,19 +603,19 @@ export class UIScene extends Phaser.Scene {
     const bt = this.text(W / 2, 0, body, W < 500 ? 11 : 13, '#e8dcc0').setOrigin(0.5, 0).setAlign('center');
     bt.setWordWrapWidth(pw - 30);
     const bh = 44;
-    const ph = tt.height + bt.height + bh + 70;
+    const rows = actions.length > 4 ? 2 : 1, cols = Math.ceil(actions.length / rows);
+    const btnsH = rows * (bh + 10) - 10;
+    const ph = tt.height + bt.height + btnsH + 70;
     const py = (H - ph) / 2;
     c.add(this.panelBg((W - pw) / 2, py, pw, ph, 0.97));
     tt.setY(py + 18); bt.setY(py + 30 + tt.height);
     c.add([tt, bt]);
-    const bw = Math.min(150, (pw - 40) / actions.length - 10);
+    const bw = Math.min(150, (pw - 40) / cols - 10);
     actions.forEach(([label, fn], i) => {
-      const x = W / 2 - (actions.length * (bw + 10) - 10) / 2 + i * (bw + 10);
-      const y = py + ph - bh - 16;
+      const x = W / 2 - (cols * (bw + 10) - 10) / 2 + (i % cols) * (bw + 10);
+      const y = py + ph - btnsH - 16 + Math.floor(i / cols) * (bh + 10);
       const btn = this.add.container(x + bw / 2, y + bh / 2);
-      const bg = this.add.graphics();
-      bg.fillStyle(0x3a2d1e, 1); bg.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 8);
-      bg.lineStyle(2, 0xc9a66b, 1); bg.strokeRoundedRect(-bw / 2, -bh / 2, bw, bh, 8);
+      const bg = box(this, -bw / 2, -bh / 2, bw, bh, { r: 8, fill: 0x3a2d1e, line: 0xc9a66b });
       btn.add([bg, this.text(0, 0, label, bw < 100 ? 12 : 15, '#f3ead8', true).setOrigin(0.5)]);
       btn.setSize(bw, bh).setInteractive({ useHandCursor: true });
       btn.on('pointerup', fn);
@@ -646,7 +648,9 @@ export class UIScene extends Phaser.Scene {
     this.resTexts.food?.setText(`${Math.floor(t0.res.food)}`);
     this.resTexts.wood?.setText(`${Math.floor(t0.res.wood)}`);
     this.resTexts.gold?.setText(`${Math.floor(t0.res.gold)}`);
-    this.resTexts.pop?.setText(`${t0.pop}/${t0.popCap}`).setColor(t0.pop >= t0.popCap ? '#ff8a7a' : '#f3ead8');
+    const pop = this.resTexts.pop, popColor = t0.pop >= t0.popCap ? '#ff8a7a' : '#f3ead8';
+    pop?.setText(`${t0.pop}/${t0.popCap}`);
+    if (pop && pop.style.color !== popColor) pop.setColor(popColor); // setColor redraws the text even if nothing changed
     if (this.timeText) {
       const m = Math.floor(g.elapsed / 60), s = Math.floor(g.elapsed % 60);
       this.timeText.setText(`${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
