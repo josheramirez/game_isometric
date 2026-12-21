@@ -8,6 +8,7 @@ import { Building, Resource, Unit } from './entities';
 import * as M from './models';
 import { makeUnitModel, UnitAnim } from './gltfModels';
 import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies, makeGltfAnimal } from './gltfProps';
+import { getQuality } from './quality';
 import { Roamer, Terrain } from './wildlife';
 import type { GameScene } from './scenes/GameScene';
 
@@ -101,6 +102,8 @@ vec3 groundColor(vec2 wp) {
 
 let instance: World3D | null = null;
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+/** Trees are drawn in square blocks of this many tiles, so the ones out of view can be skipped. */
+const TREE_BLOCK = 14;
 
 export class World3D {
   static get() { return (instance ??= new World3D()); }
@@ -150,13 +153,11 @@ export class World3D {
     this.canvas.id = 'three';
     document.getElementById('game')!.prepend(this.canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.mobile ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.background = new THREE.Color(0x0b0d10);
 
     this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x5a4a30, 1.15));
-    this.sun.castShadow = true;
     const sm = this.mobile ? 1024 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
     this.sun.shadow.bias = -0.0006;
@@ -179,7 +180,15 @@ export class World3D {
     this.terrainMat = this.makeTerrainMat();
     const rm = (c: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthWrite: false });
     this.ringMats = { own: rm(0x8ef07a), enemy: rm(0xff5a4a), res: rm(0xf2e6a0) };
+    this.applyQuality();
     this.setActive(false);
+  }
+
+  /** Applies the player's graphics quality (see quality.ts); can be called at any time. */
+  applyQuality() {
+    const low = getQuality() === 'low';
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, low ? 1 : this.mobile ? 1.5 : 2));
+    this.sun.castShadow = !low;
   }
 
   /** Darkens every fragment by the fog-of-war texture, sampled at its world position. */
@@ -378,9 +387,26 @@ export class World3D {
     this.sun.position.copy(tgt).addScaledVector(SUN_DIR, 40);
     this.sun.target.position.copy(tgt);
     this.sun.target.updateMatrixWorld();
-    const ext = Math.min(48, Math.max(this.w, this.h) / ppu * 0.85 + 2);
-    const sc = this.sun.shadow.camera;
-    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 120;
+    this.fitShadow(tgt);
+  }
+
+  /** Shrinks the shadow camera to what the view shows, so only nearby models are drawn into the shadow map. */
+  fitShadow(tgt: THREE.Vector3) {
+    // axes of the sun's camera, which looks at tgt
+    const m = new THREE.Matrix4().lookAt(this.sun.position, tgt, this.sun.up);
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), p = new THREE.Vector3();
+    m.extractBasis(right, up, new THREE.Vector3());
+    const cam = this.camera, bb = new THREE.Box2(), v = new THREE.Vector2();
+    // screen corners, followed down to the lowest terrain and up to the tallest model
+    for (const sx of [cam.left, cam.right]) for (const sy of [cam.bottom, cam.top]) for (const h of [-1, 4]) {
+      p.set(sx, sy, 0).applyMatrix4(cam.matrixWorld);
+      p.addScaledVector(CAM_DIR, (h - p.y) / CAM_DIR.y).sub(tgt);
+      bb.expandByPoint(v.set(p.dot(right), p.dot(up)));
+    }
+    const sc = this.sun.shadow.camera, clamp = (n: number) => Math.max(-48, Math.min(48, n));
+    sc.left = clamp(bb.min.x - 0.5); sc.right = clamp(bb.max.x + 0.5);
+    sc.bottom = clamp(bb.min.y - 0.5); sc.top = clamp(bb.max.y + 0.5);
+    sc.near = 1; sc.far = 120;
     sc.updateProjectionMatrix();
   }
 
@@ -456,14 +482,20 @@ export class World3D {
     return b.complete ? g.boundingBox!.max.y : Math.max(1.0, g.boundingBox!.max.y * b.progress);
   }
 
-  /** Builds all resource meshes at once (trees are instanced: hundreds of them, few draw calls). */
+  /** Builds all resource meshes at once (trees are instanced per block and variant: hundreds of them, few draw calls). */
   addResources(list: Resource[]) {
     this.paintForest(list);
-    const byVar: Resource[][] = Array.from({ length: treeVariantCount() }, () => []);
+    const groves = new Map<string, { v: number; arr: Resource[] }>();
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     let herd = 0;
     for (const r of list) {
-      if (r.kind === 'tree') { byVar[treeVariantAt(r.tx, r.ty)].push(r); continue; }
+      if (r.kind === 'tree') {
+        const v = treeVariantAt(r.tx, r.ty), key = `${v},${Math.floor(r.tx / TREE_BLOCK)},${Math.floor(r.ty / TREE_BLOCK)}`;
+        let grove = groves.get(key);
+        if (!grove) groves.set(key, grove = { v, arr: [] });
+        grove.arr.push(r);
+        continue;
+      }
       const animal = r.kind === 'bison' ? makeGltfAnimal('bison', this.mat, hash2(r.ty, r.tx)) : null;
       const mesh = animal?.root
         ?? new THREE.Mesh(r.kind === 'gold' ? M.goldGeometry() : r.kind === 'bush' ? M.bushGeometry() : bisonGeo(), this.mat);
@@ -480,11 +512,11 @@ export class World3D {
         this.roamers.set(r, new Roamer(mesh, new THREE.Vector2(r.x, r.y), animal.anim.mixer, animal.idle, animal.walk));
       }
     }
-    byVar.forEach((arr, v) => {
-      if (!arr.length) return;
+    for (const { v, arr } of groves.values()) {
       const im = new THREE.InstancedMesh(treeGeo(v), this.mat, arr.length);
       im.castShadow = true;
       im.userData.res = arr;
+      im.userData.shown = arr.length;
       arr.forEach((r, i) => {
         const s = 0.85 + hash2(r.tx, r.ty * 3) * 0.4;
         const jx = (hash2(r.tx * 5, r.ty) - 0.5) * 0.25, jz = (hash2(r.tx, r.ty * 5) - 0.5) * 0.25;
@@ -496,7 +528,7 @@ export class World3D {
       im.computeBoundingSphere();
       this.root.add(im);
       this.trees.push(im);
-    });
+    }
   }
 
   /** Hides resources on unexplored tiles (so tree tops never poke out of the fog). */
@@ -505,7 +537,14 @@ export class World3D {
     if (r.inst) {
       r.inst.mesh.setMatrixAt(r.inst.idx, on ? r.inst.m : ZERO);
       r.inst.mesh.instanceMatrix.needsUpdate = true;
+      this.countShown(r.inst.mesh, on ? 1 : -1);
     } else if (r.obj) r.obj.visible = on;
+  }
+
+  /** Keeps track of how many trees of a block are shown: a block without any is not drawn at all. */
+  countShown(im: THREE.InstancedMesh, d: number) {
+    im.userData.shown += d;
+    im.visible = im.userData.shown > 0;
   }
 
   removeResource(r: Resource) {
@@ -515,6 +554,7 @@ export class World3D {
       mesh.setMatrixAt(idx, ZERO);
       mesh.instanceMatrix.needsUpdate = true;
       (mesh.userData.res as (Resource | null)[])[idx] = null;
+      if (r.shown) this.countShown(mesh, -1);
       // falling tree
       const fall = new THREE.Mesh(mesh.geometry, this.mat);
       fall.castShadow = true;
@@ -681,9 +721,10 @@ export class World3D {
     };
     for (const r of g.resources) {
       if (!r.obj?.visible) continue;
+      const seen = this.onScreen(r.obj.position.x, r.obj.position.z, 110 * this.view.zoom); // margin: body and shadow
       const roamer = this.roamers.get(r);
-      if (roamer) roamer.update(dt, hunted.has(r), terrain, this.roamers.values());
-      else (r.obj.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
+      if (roamer) roamer.update(dt, hunted.has(r), seen, terrain, this.roamers.values());
+      else if (seen) (r.obj.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
     }
   }
 

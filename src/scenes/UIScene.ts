@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { BUILD_MENU, BuildingKind, Cost, MAP_SIZE, TEAM_COLORS, TEAM_CSS, UnitKind } from '../config';
 import { Building, Resource, Unit } from '../entities';
 import type { GameScene } from './GameScene';
+import { getQuality, setQuality } from '../quality';
 import { isMuted, setMuted, sfx, unlockAudio } from '../sound';
 import { costLong, costShort, getLang, resName, setLang, t as tr } from '../i18n';
 
@@ -570,6 +571,11 @@ export class UIScene extends Phaser.Scene {
     this.buildOverlay(tr('pause.title'), help, [
       [tr('pause.resume'), () => { this.closeOverlay(); this.g.paused = false; }],
       [isMuted() ? tr('pause.soundOff') : tr('pause.soundOn'), () => { setMuted(!isMuted()); this.closeOverlay(); this.showPause(); }],
+      [tr(`gfx.${getQuality()}`), () => {
+        setQuality(getQuality() === 'low' ? 'high' : 'low');
+        this.g.world.applyQuality();
+        this.closeOverlay(); this.showPause();
+      }],
       [tr('pause.lang'), () => { setLang(getLang() === 'es' ? 'en' : 'es'); this.closeOverlay(); this.layout(); this.showPause(); }],
       [tr('pause.restart'), () => this.restart()],
       [tr('pause.menu'), () => this.toMenu()],
@@ -601,15 +607,17 @@ export class UIScene extends Phaser.Scene {
     const bt = this.text(W / 2, 0, body, W < 500 ? 11 : 13, '#e8dcc0').setOrigin(0.5, 0).setAlign('center');
     bt.setWordWrapWidth(pw - 30);
     const bh = 44;
-    const ph = tt.height + bt.height + bh + 70;
+    const cols = actions.length > 4 ? 3 : actions.length, rows = Math.ceil(actions.length / cols);
+    const ph = tt.height + bt.height + rows * (bh + 10) + 60;
     const py = (H - ph) / 2;
     c.add(this.panelBg((W - pw) / 2, py, pw, ph, 0.97));
     tt.setY(py + 18); bt.setY(py + 30 + tt.height);
     c.add([tt, bt]);
-    const bw = Math.min(150, (pw - 40) / actions.length - 10);
+    const bw = Math.min(150, (pw - 40) / cols - 10);
     actions.forEach(([label, fn], i) => {
-      const x = W / 2 - (actions.length * (bw + 10) - 10) / 2 + i * (bw + 10);
-      const y = py + ph - bh - 16;
+      const row = Math.floor(i / cols);
+      const x = W / 2 - (cols * (bw + 10) - 10) / 2 + (i % cols) * (bw + 10);
+      const y = py + ph - 16 - bh - (rows - 1 - row) * (bh + 10);
       const btn = this.add.container(x + bw / 2, y + bh / 2);
       const bg = this.add.graphics();
       bg.fillStyle(0x3a2d1e, 1); bg.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 8);

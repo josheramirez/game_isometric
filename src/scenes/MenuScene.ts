@@ -3,7 +3,8 @@ import { Difficulty, DIFFICULTY, Faction, FACTIONS, TILE_H, TILE_W } from '../co
 import { mulberry32 } from '../iso';
 import { unlockAudio } from '../sound';
 import { getLang, LANG_NAMES, LANGS, setLang, t } from '../i18n';
-import { treeVariantCount } from '../world3d';
+import { getQuality, setQuality } from '../quality';
+import { treeVariantCount, World3D } from '../world3d';
 
 const FONT = '"Trebuchet MS", "Segoe UI", Roboto, sans-serif';
 
@@ -80,6 +81,15 @@ export class MenuScene extends Phaser.Scene {
       this.card(lx, ly, lw, lh, on, () => { if (getLang() !== l) { setLang(l); this.build(); } });
       this.objs.push(this.text(lx + lw / 2, ly + lh / 2, LANG_NAMES[l], small ? 11 : 13, on ? '#f2c94c' : '#f3ead8', true).setOrigin(0.5));
     });
+
+    // graphics quality switch (top-left)
+    const qw = small ? 118 : 150;
+    this.card(10, 10, qw, lh, false, () => {
+      setQuality(getQuality() === 'low' ? 'high' : 'low');
+      World3D.get().applyQuality();
+      this.build();
+    });
+    this.objs.push(this.text(10 + qw / 2, 10 + lh / 2, t(`gfx.${getQuality()}`), small ? 11 : 13, '#f3ead8', true).setOrigin(0.5));
 
     // faction cards
     const two = W >= 560;
