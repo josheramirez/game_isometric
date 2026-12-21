@@ -29,8 +29,13 @@ export class Roamer {
     this.blend(0);
   }
 
+<<<<<<< HEAD
   /** `seen` = on screen: elsewhere the animal still moves, but its skeleton is not animated (the costly part). */
   update(dt: number, hunted: boolean, seen: boolean, terrain: Terrain, others: Iterable<Roamer>) {
+=======
+  /** `animDt` = time to advance the clips by; 0 on frames where the animation is skipped. */
+  update(dt: number, animDt: number, hunted: boolean, terrain: Terrain, others: Iterable<Roamer>) {
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
     const p = this.obj.position;
     if (hunted) {
       this.target = Math.hypot(this.home.x - p.x, this.home.y - p.z) > 0.05 ? this.home : null;
@@ -43,7 +48,11 @@ export class Roamer {
     this.blend(this.w + ((this.target ? 1 : 0) - this.w) * Math.min(1, dt * 5));
     this.walk.timeScale = pace;
     if (this.target) this.stepTo(this.target, dt, pace, hunted, terrain);
+<<<<<<< HEAD
     if (seen) this.mixer.update(dt);
+=======
+    if (animDt) this.mixer.update(animDt);
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
   }
 
   private blend(w: number) {

@@ -10,6 +10,7 @@ import { makeUnitModel, UnitAnim } from './gltfModels';
 import { gltfAnimal, gltfTree, gltfTreeCount, gltfTreeSpecies, makeGltfAnimal } from './gltfProps';
 import { getQuality } from './quality';
 import { Roamer, Terrain } from './wildlife';
+import { qualityDef } from './quality';
 import type { GameScene } from './scenes/GameScene';
 
 /** Camera elevation 30° + azimuth 45° gives the classic 2:1 isometric look. */
@@ -101,9 +102,28 @@ vec3 groundColor(vec2 wp) {
 `;
 
 let instance: World3D | null = null;
+<<<<<<< HEAD
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 /** Trees are drawn in square blocks of this many tiles, so the ones out of view can be skipped. */
 const TREE_BLOCK = 14;
+=======
+/** How far outside the view things are still drawn, in tiles: covers their height and the shadow they cast. */
+const VIEW_MARGIN = 3;
+/** Below this zoom models are so small that they animate every other frame only. */
+const FAR_ZOOM = 0.8;
+/** Layer of objects the camera skips: units drawn through a batch, and rigged models that are asleep. Picking still sees it. */
+const UNDRAWN = 1;
+
+/** Puts a rigged model to sleep while it is out of view: not drawn, and its dozens of bones are not updated. */
+function setAsleep(o: THREE.Object3D, on: boolean) {
+  if (!!o.userData.asleep === on) return;
+  if (o.userData.asleep === undefined) {
+    o.updateMatrixWorld = function (force) { if (!this.userData.asleep) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
+  }
+  o.userData.asleep = on;
+  o.traverse((c) => c.layers.set(on ? UNDRAWN : 0));
+}
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
 
 export class World3D {
   static get() { return (instance ??= new World3D()); }
@@ -139,6 +159,16 @@ export class World3D {
   rally: THREE.Mesh | null = null;
   fx: Fx[] = [];
   trees: THREE.InstancedMesh[] = [];
+  /** The set of trees to draw may have changed (camera moved, tree revealed or cut). */
+  treesDirty = true;
+  /** Units without a rigged model, drawn together: one instanced mesh per geometry. */
+  unitBatches = new Map<THREE.BufferGeometry, THREE.InstancedMesh>();
+  frameNo = 0;
+  /** The view changed since the last drawn frame; a paused game only redraws then. */
+  stale = true;
+  /** Frames since the shadow map was drawn, and the view it was drawn for. */
+  shadowAge = Infinity;
+  shadowView = { x: 0, y: 0, zoom: 1 };
   resMeshes = new Set<THREE.Object3D>();
   /** The animals that wander around, by resource. */
   roamers = new Map<Resource, Roamer>();
@@ -148,18 +178,30 @@ export class World3D {
   mobile: boolean;
 
   constructor() {
+    this.raycaster.layers.enable(UNDRAWN);
     this.mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'three';
     document.getElementById('game')!.prepend(this.canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+<<<<<<< HEAD
+=======
+    this.canvas.addEventListener('webglcontextrestored', () => { this.stale = true; this.shadowAge = Infinity; });
+    this.applyQuality();
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false; // see updateShadows()
     this.scene.background = new THREE.Color(0x0b0d10);
 
     this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x5a4a30, 1.15));
+<<<<<<< HEAD
     const sm = this.mobile ? 1024 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
+=======
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun, this.sun.target);
@@ -246,10 +288,18 @@ export class World3D {
 
   setActive(on: boolean) { this.canvas.style.display = on ? 'block' : 'none'; }
 
+  /** Applies the current graphics quality setting. */
+  applyQuality() {
+    const q = qualityDef();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.mobile ? q.mobilePixelRatio : q.pixelRatio));
+    this.stale = true;
+  }
+
   resize(w: number, h: number) {
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
     this.renderer.setSize(this.w, this.h, false);
+    this.shadowAge = Infinity;
     this.setView(this.view.x, this.view.y, this.view.zoom);
   }
 
@@ -264,6 +314,8 @@ export class World3D {
     };
     this.root.traverse(disposeMats);
     for (const t of this.trees) t.dispose();
+    for (const b of this.unitBatches.values()) b.dispose();
+    this.unitBatches.clear();
     this.water?.geometry.dispose();
     this.root.clear();
     this.rings = [];
@@ -280,6 +332,8 @@ export class World3D {
     this.buildTerrain(map);
     this.fogData.fill(255);
     this.fogTex.needsUpdate = true;
+    this.stale = true;
+    this.shadowAge = Infinity;
     this.setActive(true);
   }
 
@@ -376,6 +430,7 @@ export class World3D {
   // ================================================================ camera
   setView(x: number, y: number, zoom: number) {
     this.view = { x, y, zoom };
+    this.stale = this.treesDirty = true;
     const ppu = BASE_PPU * zoom, cam = this.camera;
     cam.left = -this.w / 2 / ppu; cam.right = this.w / 2 / ppu;
     cam.top = this.h / 2 / ppu; cam.bottom = -this.h / 2 / ppu;
@@ -441,12 +496,13 @@ export class World3D {
 
   // ================================================================ entities
   addUnit(u: Unit) {
-    const gl = makeUnitModel(u.faction, u.kind, u.team, 'fog', (m) => this.withFog(m));
+    const gl = makeUnitModel(u.faction, u.kind, u.team, (m) => this.withFog(m));
     const mesh: THREE.Object3D = gl ? gl.root : new THREE.Mesh(M.unitGeometry(u.faction, u.kind, u.team), this.mat);
     mesh.castShadow = true;
     mesh.rotation.order = 'YXZ';
     mesh.traverse((o) => { o.userData.ent = u; });
     if (gl) mesh.userData.anim = gl.anim;
+    else { mesh.layers.set(UNDRAWN); mesh.matrixAutoUpdate = false; } // see syncBatches()
     mesh.position.set(u.x, this.heightAt(u.x, u.y), u.y);
     mesh.rotation.y = u.angle;
     this.root.add(mesh);
@@ -515,30 +571,70 @@ export class World3D {
     for (const { v, arr } of groves.values()) {
       const im = new THREE.InstancedMesh(treeGeo(v), this.mat, arr.length);
       im.castShadow = true;
+<<<<<<< HEAD
       im.userData.res = arr;
       im.userData.shown = arr.length;
+=======
+      im.userData.all = arr;
+      im.userData.res = arr.slice(); // the resource of each drawn instance, kept by syncTrees()
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
       arr.forEach((r, i) => {
         const s = 0.85 + hash2(r.tx, r.ty * 3) * 0.4;
         const jx = (hash2(r.tx * 5, r.ty) - 0.5) * 0.25, jz = (hash2(r.tx, r.ty * 5) - 0.5) * 0.25;
         m4.compose(new THREE.Vector3(r.x + jx, this.heightAt(r.x, r.y), r.y + jz), q.setFromEuler(e.set(0, hash2(r.ty, r.tx) * 6.28, 0)), new THREE.Vector3(s, s * (0.9 + hash2(r.tx * 2, r.ty) * 0.25), s));
         im.setMatrixAt(i, m4);
-        r.inst = { mesh: im, idx: i, m: m4.clone() };
+        r.inst = { mesh: im, m: m4.clone() };
       });
       im.instanceMatrix.needsUpdate = true;
-      im.computeBoundingSphere();
+      im.computeBoundingSphere(); // of the whole forest: stays valid whichever trees are drawn
       this.root.add(im);
       this.trees.push(im);
+<<<<<<< HEAD
+=======
+    });
+    this.treesDirty = true;
+  }
+
+  private tmp = new THREE.Vector3();
+  /** Is this point in view, or close enough for what stands there to matter? */
+  inView(at: THREE.Vector3) {
+    const cam = this.camera, p = this.tmp.copy(at).applyMatrix4(cam.matrixWorldInverse), m = VIEW_MARGIN;
+    return p.x > cam.left - m && p.x < cam.right + m && p.y > cam.bottom - m && p.y < cam.top + m;
+  }
+
+  /** Fills the instanced meshes with just the trees that are explored and in view. */
+  syncTrees() {
+    if (!this.treesDirty) return;
+    this.treesDirty = false;
+    for (const im of this.trees) {
+      const drawn: Resource[] = [];
+      for (const r of im.userData.all as Resource[]) {
+        if (!r.shown) continue;
+        if (!this.inView(this.tmp.setFromMatrixPosition(r.inst!.m))) continue;
+        im.setMatrixAt(drawn.length, r.inst!.m);
+        drawn.push(r);
+      }
+      im.userData.res = drawn;
+      im.count = drawn.length;
+      im.visible = drawn.length > 0;
+      im.instanceMatrix.needsUpdate = true;
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
     }
   }
 
   /** Hides resources on unexplored tiles (so tree tops never poke out of the fog). */
   setResourceShown(r: Resource, on: boolean) {
     r.shown = on;
+<<<<<<< HEAD
     if (r.inst) {
       r.inst.mesh.setMatrixAt(r.inst.idx, on ? r.inst.m : ZERO);
       r.inst.mesh.instanceMatrix.needsUpdate = true;
       this.countShown(r.inst.mesh, on ? 1 : -1);
     } else if (r.obj) r.obj.visible = on;
+=======
+    if (r.inst) this.treesDirty = true;
+    else if (r.obj) r.obj.visible = on;
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
   }
 
   /** Keeps track of how many trees of a block are shown: a block without any is not drawn at all. */
@@ -549,12 +645,19 @@ export class World3D {
 
   removeResource(r: Resource) {
     if (r.inst) {
+<<<<<<< HEAD
       const { mesh, idx } = r.inst;
       const m4 = r.inst.m;
       mesh.setMatrixAt(idx, ZERO);
       mesh.instanceMatrix.needsUpdate = true;
       (mesh.userData.res as (Resource | null)[])[idx] = null;
       if (r.shown) this.countShown(mesh, -1);
+=======
+      const { mesh, m: m4 } = r.inst;
+      const all = mesh.userData.all as Resource[];
+      all.splice(all.indexOf(r), 1);
+      this.treesDirty = true;
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
       // falling tree
       const fall = new THREE.Mesh(mesh.geometry, this.mat);
       fall.castShadow = true;
@@ -571,6 +674,7 @@ export class World3D {
       const o = r.obj;
       this.resMeshes.delete(o);
       this.roamers.delete(r);
+      if (o.userData.anim) setAsleep(o, false);
       if (this.playDeath(o)) return;
       this.addFx(0.5, (k) => o.scale.setScalar(1 - k), () => this.root.remove(o));
     }
@@ -596,6 +700,8 @@ export class World3D {
   removeUnit(u: Unit) {
     const o = u.obj;
     o.traverse((c) => { c.userData.ent = null; });
+    if (o.userData.anim) setAsleep(o, false);
+    else { o.layers.set(0); o.matrixAutoUpdate = true; } // leaves its batch to fall on its own
     if (this.playDeath(o)) return;
     const side = Math.random() < 0.5 ? 1 : -1;
     const y0 = o.position.y;
@@ -683,8 +789,10 @@ export class World3D {
   // ================================================================ per-frame sync
   frame(g: GameScene, dt: number) {
     this.time += dt;
+    this.frameNo++;
     if (this.water) this.water.position.y = -0.17 + Math.sin(this.time * 1.3) * 0.015;
     for (const u of g.units) this.syncUnit(g, u, dt);
+    this.syncBatches(g);
     this.syncAnimals(g, dt);
     for (const b of g.buildings) {
       b.obj.visible = b.team === 0 || b.seen;
@@ -699,7 +807,59 @@ export class World3D {
       f.step(k, dt);
       if (k >= 1) { f.end(); this.fx.splice(this.fx.indexOf(f), 1); }
     }
+    this.syncTrees();
+    this.updateShadows();
     this.renderer.render(this.scene, this.camera);
+    this.stale = false;
+  }
+
+  /** Redraws the shadow map every few frames only, or when the camera has left the area it was drawn for. */
+  updateShadows() {
+    const v = this.view, s = this.shadowView;
+    if (++this.shadowAge < qualityDef().shadowEvery && v.zoom === s.zoom && Math.hypot(v.x - s.x, v.y - s.y) < 1) return;
+    this.shadowAge = 0;
+    this.shadowView = { ...v };
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Draws all units that share a geometry at once. Their own meshes stay in the scene, undrawn, for picking and movement. */
+  syncBatches(g: GameScene) {
+    const groups = new Map<THREE.BufferGeometry, THREE.Object3D[]>();
+    for (const u of g.units) {
+      const o = u.obj;
+      if (o.userData.anim || u.dead) continue;
+      o.updateMatrix();
+      if (!o.visible || !this.inView(o.position)) continue;
+      const geo = (o as THREE.Mesh).geometry, list = groups.get(geo);
+      if (list) list.push(o); else groups.set(geo, [o]);
+    }
+    for (const [geo, b] of this.unitBatches) if (!groups.has(geo)) b.visible = false;
+    for (const [geo, list] of groups) {
+      let b = this.unitBatches.get(geo);
+      if (!b || b.instanceMatrix.count < list.length) {
+        if (b) { this.root.remove(b); b.dispose(); }
+        b = new THREE.InstancedMesh(geo, this.mat, Math.max(16, list.length * 2));
+        b.castShadow = true;
+        b.frustumCulled = false; // only holds units in view
+        this.root.add(b);
+        this.unitBatches.set(geo, b);
+      }
+      b.visible = true;
+      b.count = list.length;
+      list.forEach((o, i) => b.setMatrixAt(i, o.matrix));
+      b.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Time to advance a rigged model's clips by this frame: 0 out of view, and on every other frame when zoomed far out. */
+  animStep(o: THREE.Object3D, id: number, dt: number) {
+    const on = o.visible && this.inView(o.position);
+    setAsleep(o, !on);
+    if (!on) { o.userData.lag = 0; return 0; }
+    const t = dt + ((o.userData.lag as number | undefined) ?? 0);
+    const skip = this.view.zoom < FAR_ZOOM && (this.frameNo + id) % 2 === 0;
+    o.userData.lag = skip ? t : 0;
+    return skip ? 0 : t;
   }
 
   syncAnimals(g: GameScene, dt: number) {
@@ -720,11 +880,21 @@ export class World3D {
       height: (x, z) => this.heightAt(x, z),
     };
     for (const r of g.resources) {
+<<<<<<< HEAD
       if (!r.obj?.visible) continue;
       const seen = this.onScreen(r.obj.position.x, r.obj.position.z, 110 * this.view.zoom); // margin: body and shadow
       const roamer = this.roamers.get(r);
       if (roamer) roamer.update(dt, hunted.has(r), seen, terrain, this.roamers.values());
       else if (seen) (r.obj.userData.anim as DeathAnim | undefined)?.mixer.update(dt);
+=======
+      const anim = r.obj?.userData.anim as DeathAnim | undefined;
+      if (!anim) continue;
+      const step = this.animStep(r.obj!, r.id, dt);
+      if (!r.obj!.visible) continue;
+      const roamer = this.roamers.get(r);
+      if (roamer) roamer.update(dt, step, hunted.has(r), terrain, this.roamers.values());
+      else if (step) anim.mixer.update(step);
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
     }
   }
 
@@ -743,11 +913,11 @@ export class World3D {
     o.position.set(u.x + Math.cos(a) * lunge, this.heightAt(u.x, u.y) + bob, u.y - Math.sin(a) * lunge);
     o.rotation.z = u.working ? -Math.max(0, Math.sin(u.animT * 9)) * 0.25 : u.moving ? -0.06 : 0;
     o.visible = u.team === 0 || g.isVisibleAt(u.x, u.y);
-    if (anim) this.animateUnit(u, anim, o.visible, dt);
+    if (anim) this.animateUnit(u, anim, this.animStep(o, u.id, dt), dt);
   }
 
   /** Blends a rigged unit's idle / walk / attack clips from its game state. */
-  animateUnit(u: Unit, anim: UnitAnim, visible: boolean, dt: number) {
+  animateUnit(u: Unit, anim: UnitAnim, step: number, dt: number) {
     // GameScene sets lunge when a strike lands: start a fresh swing, sped up if the unit attacks faster than the clip
     if (anim.attack && u.lunge > anim.lunge) {
       const len = anim.attack.getClip().duration;
@@ -771,7 +941,7 @@ export class World3D {
       anim.walk.timeScale = Math.min(3, u.def.speed / 0.63);
     }
     anim.idle?.setEffectiveWeight((anim.walk ? 1 - anim.w : 1) * rest);
-    if (visible) anim.mixer.update(dt);
+    if (step) anim.mixer.update(step);
   }
 
   ring(i: number, geo: THREE.BufferGeometry, mat: THREE.Material) {
@@ -841,16 +1011,17 @@ export class World3D {
     const objs: THREE.Object3D[] = [];
     this.root.children.forEach((o) => {
       if (!o.visible) return;
-      if (o.userData.ent || o instanceof THREE.InstancedMesh) objs.push(o);
+      if (o.userData.ent || o.userData.res) objs.push(o);
       else if (o instanceof THREE.Group && o.children.some((c) => c.userData.ent)) objs.push(o);
     });
     let rayHit: Pickable | null = null;
     for (const hit of this.raycaster.intersectObjects(objs, true)) {
       if (!hit.object.visible) continue;
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
-        const r = (hit.object.userData.res as (Resource | null)[])[hit.instanceId];
-        if (r) { rayHit = r; break; }
-        continue;
+        const r = (hit.object.userData.res as Resource[])[hit.instanceId];
+        if (r.dead) continue; // cut since the last frame
+        rayHit = r;
+        break;
       }
       const e = hit.object.userData.ent as Pickable | null;
       if (e && !(e as { dead?: boolean }).dead) { rayHit = e; break; }

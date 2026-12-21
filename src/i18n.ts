@@ -69,6 +69,7 @@ const EN: Dict = {
   'ui.placeMouse': 'Click to place the {name} · Shift: place several · Esc: cancel',
   'ui.buildHere': 'Build here', 'ui.cancel': 'Cancel',
   // overlays
+  'quality.low': 'Quality: Low', 'quality.high': 'Quality: High',
   'pause.title': 'Paused',
   'pause.helpTouch': 'Tap: select / command   •   Drag: pan   •   Pinch: zoom\nDouble-tap a unit: select all of that type\n⬚ button: box-select mode   •   Minimap: jump',
   'pause.helpMouse': 'Left-click: select / command   •   Left-drag: box select\nRight-click: command / rally   •   Right-drag or WASD: pan\nWheel: zoom   •   Double-click: select type   •   H: home   •   .: idle gatherer',
@@ -150,6 +151,7 @@ const ES: Dict = {
   'ui.placeTouch': 'Toca el mapa para colocar: {name}',
   'ui.placeMouse': 'Clic para colocar: {name} · Mayús: colocar varios · Esc: cancelar',
   'ui.buildHere': 'Construir aquí', 'ui.cancel': 'Cancelar',
+  'quality.low': 'Calidad: Baja', 'quality.high': 'Calidad: Alta',
   'pause.title': 'Pausa',
   'pause.helpTouch': 'Toca: seleccionar / ordenar   •   Arrastra: mover   •   Pellizca: zoom\nDoble toque en una unidad: seleccionar todas las de ese tipo\nBotón ⬚: modo selección en grupo   •   Minimapa: saltar',
   'pause.helpMouse': 'Clic izquierdo: seleccionar / ordenar   •   Arrastrar: selección en grupo\nClic derecho: ordenar / reunión   •   Arrastrar con clic derecho o WASD: mover\nRueda: zoom   •   Doble clic: seleccionar tipo   •   H: inicio   •   .: recolector inactivo',

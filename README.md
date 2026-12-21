@@ -66,6 +66,10 @@ Win by destroying the enemy town center (the **Great Lodge** or the **Fort**). Y
 | Jump the camera | Tap the minimap | Click the minimap; **H** = home |
 | Idle gatherer | Quick button | **.** (period) |
 
+### Graphics quality
+
+Switch between High (up to 60 fps) and Low (up to 30 fps, battlefield drawn at a lower resolution, fewer shadow updates) in the main menu or the pause menu. Low saves battery on phones and laptops.
+
 ## Project layout
 
 ```
@@ -76,6 +80,8 @@ src/
   path.ts            A* pathfinding and path smoothing
   models.ts          Low-poly 3D models (units, horses, bison, trees, all 14 buildings) built from primitives
   world3d.ts         Three.js renderer: terrain, water, shadows, fog-of-war shader, effects, picking, camera
+  quality.ts         Graphics quality setting and frame rate cap
+  hud.ts             Baked HUD art, and redrawing the HUD only when it changed
   textures.ts        2D procedural art for the menu/HUD (tiles, resource icons)
   sound.ts           Synthesized WebAudio sound effects
   entities.ts        Unit / Building / Resource classes

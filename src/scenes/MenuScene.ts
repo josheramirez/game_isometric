@@ -3,8 +3,14 @@ import { Difficulty, DIFFICULTY, Faction, FACTIONS, TILE_H, TILE_W } from '../co
 import { mulberry32 } from '../iso';
 import { unlockAudio } from '../sound';
 import { getLang, LANG_NAMES, LANGS, setLang, t } from '../i18n';
+<<<<<<< HEAD
 import { getQuality, setQuality } from '../quality';
 import { treeVariantCount, World3D } from '../world3d';
+=======
+import { treeVariantCount, World3D } from '../world3d';
+import { box } from '../hud';
+import { getQuality, setIdle, toggleQuality } from '../quality';
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
 
 const FONT = '"Trebuchet MS", "Segoe UI", Roboto, sans-serif';
 
@@ -25,7 +31,8 @@ export class MenuScene extends Phaser.Scene {
     this.build();
     const onResize = () => this.build();
     this.scale.on('resize', onResize);
-    this.events.once('shutdown', () => this.scale.off('resize', onResize));
+    setIdle(true);
+    this.events.once('shutdown', () => { this.scale.off('resize', onResize); setIdle(false); });
   }
 
   text(x: number, y: number, s: string, size: number, color = '#f3ead8', bold = false) {
@@ -36,31 +43,45 @@ export class MenuScene extends Phaser.Scene {
   }
 
   card(x: number, y: number, w: number, h: number, active: boolean, onClick: () => void) {
-    const g = this.add.graphics();
-    g.fillStyle(active ? 0x3b2d1c : 0x1b150f, 0.94); g.fillRoundedRect(x, y, w, h, 10);
-    g.lineStyle(active ? 3 : 2, active ? 0xf2c94c : 0x6b5232, 1); g.strokeRoundedRect(x, y, w, h, 10);
+    const g = box(this, x, y, w, h, { r: 10, fill: active ? 0x3b2d1c : 0x1b150f, alpha: 0.94, lineW: active ? 3 : 2, line: active ? 0xf2c94c : 0x6b5232 });
     const zone = this.add.zone(x, y, w, h).setOrigin(0).setInteractive({ useHandCursor: true });
     zone.on('pointerup', onClick);
     this.objs.push(g, zone);
     return g;
   }
 
+  /** Paints the decorative isometric background into a single texture: thousands of sprites are too many to draw every frame. */
+  background(W: number, H: number) {
+    const key = 'menu_bg', tex = this.textures;
+    if (tex.exists(key)) {
+      const src = tex.get(key).getSourceImage();
+      if (src.width === W && src.height === H) return key;
+      tex.remove(key);
+    }
+    const bg = tex.createCanvas(key, W, H)!, ctx = bg.context;
+    const draw = (k: string, x: number, y: number, oy = 0.5, s = 1) => {
+      const img = tex.get(k).getSourceImage() as HTMLCanvasElement;
+      ctx.drawImage(img, x - img.width * s * 0.5, y - img.height * s * oy, img.width * s, img.height * s);
+    };
+    const rnd = mulberry32(99);
+    const cols = Math.ceil(W / TILE_W) + 2, rows = Math.ceil(H / (TILE_H / 2)) + 2;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      draw(`t_grass_${Math.floor(rnd() * 4)}`, c * TILE_W + (r % 2 ? TILE_W / 2 : 0) - TILE_W / 2, r * (TILE_H / 2) - TILE_H / 2);
+    }
+    const deco: { x: number; y: number; k: string }[] = [];
+    for (let i = 0; i < Math.floor((W * H) / 9000); i++) deco.push({ x: rnd() * W, y: rnd() * H, k: `tree_${Math.floor(rnd() * treeVariantCount())}` });
+    deco.sort((a, b) => a.y - b.y).forEach((d) => draw(d.k, d.x, d.y, 0.92, 0.6 + rnd() * 0.25));
+    ctx.fillStyle = 'rgba(11, 8, 5, 0.55)';
+    ctx.fillRect(0, 0, W, H);
+    bg.refresh();
+    return key;
+  }
+
   build() {
     for (const o of this.objs) o.destroy();
     this.objs = [];
     const W = this.scale.width, H = this.scale.height;
-    // decorative isometric background
-    const rnd = mulberry32(99);
-    const cols = Math.ceil(W / TILE_W) + 2, rows = Math.ceil(H / (TILE_H / 2)) + 2;
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const x = c * TILE_W + (r % 2 ? TILE_W / 2 : 0) - TILE_W / 2, y = r * (TILE_H / 2) - TILE_H / 2;
-      const img = this.add.image(x, y, `t_grass_${Math.floor(rnd() * 4)}`);
-      this.objs.push(img);
-    }
-    const deco: { x: number; y: number; k: string }[] = [];
-    for (let i = 0; i < Math.floor((W * H) / 9000); i++) deco.push({ x: rnd() * W, y: rnd() * H, k: `tree_${Math.floor(rnd() * treeVariantCount())}` });
-    deco.sort((a, b) => a.y - b.y).forEach((d) => this.objs.push(this.add.image(d.x, d.y, d.k).setOrigin(0.5, 0.92).setScale(0.6 + rnd() * 0.25)));
-    this.objs.push(this.add.rectangle(0, 0, W, H, 0x0b0805, 0.55).setOrigin(0));
+    this.objs.push(this.add.image(0, 0, this.background(W, H)).setOrigin(0));
 
     const small = W < 640 || H < 520;
     const titleSize = small ? 26 : 44;
@@ -82,6 +103,7 @@ export class MenuScene extends Phaser.Scene {
       this.objs.push(this.text(lx + lw / 2, ly + lh / 2, LANG_NAMES[l], small ? 11 : 13, on ? '#f2c94c' : '#f3ead8', true).setOrigin(0.5));
     });
 
+<<<<<<< HEAD
     // graphics quality switch (top-left)
     const qw = small ? 118 : 150;
     this.card(10, 10, qw, lh, false, () => {
@@ -90,6 +112,12 @@ export class MenuScene extends Phaser.Scene {
       this.build();
     });
     this.objs.push(this.text(10 + qw / 2, 10 + lh / 2, t(`gfx.${getQuality()}`), small ? 11 : 13, '#f3ead8', true).setOrigin(0.5));
+=======
+    // graphics quality (top-left)
+    const qw = small ? 104 : 136;
+    this.card(10, 10, qw, lh, false, () => { toggleQuality(); World3D.get().applyQuality(); this.build(); });
+    this.objs.push(this.text(10 + qw / 2, 10 + lh / 2, t(`quality.${getQuality()}`), small ? 11 : 13, '#f3ead8', true).setOrigin(0.5));
+>>>>>>> 13961cc8f1547023ac339c997277c3ce19ca5160
 
     // faction cards
     const two = W >= 560;
@@ -132,9 +160,7 @@ export class MenuScene extends Phaser.Scene {
     // start
     const sw = small ? 180 : 240, sh = small ? 44 : 56;
     const sx = (W - sw) / 2;
-    const g = this.add.graphics();
-    g.fillStyle(0x7a2e1a, 1); g.fillRoundedRect(sx, y, sw, sh, 12);
-    g.lineStyle(3, 0xf2c94c, 1); g.strokeRoundedRect(sx, y, sw, sh, 12);
+    const g = box(this, sx, y, sw, sh, { r: 12, fill: 0x7a2e1a, lineW: 3, line: 0xf2c94c });
     const st = this.text(W / 2, y + sh / 2, t('menu.start'), small ? 17 : 22, '#ffffff', true).setOrigin(0.5);
     const zone = this.add.zone(sx, y, sw, sh).setOrigin(0).setInteractive({ useHandCursor: true });
     zone.on('pointerup', () => this.start());

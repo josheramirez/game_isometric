@@ -5,6 +5,8 @@ import { MenuScene } from './scenes/MenuScene';
 import { GameScene } from './scenes/GameScene';
 import { UIScene } from './scenes/UIScene';
 import { IntroScene } from './scenes/IntroScene';
+import { paceGame } from './quality';
+import { redrawOnChange } from './hud';
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -21,6 +23,9 @@ const game = new Phaser.Game({
   disableContextMenu: true,
   scene: [BootScene, MenuScene, GameScene, UIScene, IntroScene],
 });
+
+paceGame(game);
+redrawOnChange(game);
 
 // Handy for debugging from the browser console.
 (window as unknown as { __game: Phaser.Game }).__game = game;
